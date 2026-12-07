@@ -63,14 +63,14 @@
     </nav>
 
     <!-- Utility Actions -->
-    <div class="flex items-center gap-1.5 text-xs">
+    <div class="flex flex-wrap items-center gap-1.5 text-xs">
       <button type="button" id="shareUrlBtn" title="현재 설정이 담긴 URL 링크 복사" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">
         🔗 링크 공유
       </button>
-      <button type="button" id="exportJsonBtn" title="설정 JSON 저장" class="hidden sm:inline-flex rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">
+      <button type="button" id="exportJsonBtn" title="설정 JSON 저장" class="inline-flex rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">
         ⬇ 저장
       </button>
-      <label title="설정 JSON 불러오기" class="hidden sm:inline-flex cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">
+      <label title="설정 JSON 불러오기" class="inline-flex cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">
         ⬆ 불러오기
         <input id="importJsonInp" type="file" accept=".json,application/json" class="hidden">
       </label>
@@ -2028,6 +2028,7 @@ function runFastSimulation() {
     lastSim = baseRes;
   }
 
+  try { localStorage.setItem('PWS_STATE_V1', JSON.stringify(state)); } catch (_) {}
   updateDashboardUI();
   scheduleWhatIfComparisons();
   if (activeSheet === 'data') renderRawDataSheet();
@@ -2066,6 +2067,7 @@ async function runPrecision5000() {
 
   wrap.classList.add('hidden');
   btn.disabled = false;
+  try { localStorage.setItem('PWS_STATE_V1', JSON.stringify(state)); } catch (_) {}
   updateDashboardUI();
   scheduleWhatIfComparisons();
   showToast(`5,000회 정밀 시뮬레이션 완료 (${(lastSim.elapsedMs / 1000).toFixed(2)}초)`);
@@ -3048,6 +3050,14 @@ function loadStateFromHash() {
     return true;
   } catch (_) { return false; }
 }
+function loadStateFromStorage() {
+  try {
+    const raw = localStorage.getItem('PWS_STATE_V1');
+    if (!raw) return false;
+    state = Object.assign(makeDefaultState(), JSON.parse(raw));
+    return true;
+  } catch (_) { return false; }
+}
 
 /* ---------------- Sheet & Sub-Tab Switching ---------------- */
 function setSheet(id) {
@@ -3159,7 +3169,7 @@ function syncControlsFromState() {
 
 /* ---------------- Event Listeners Initialization ---------------- */
 document.addEventListener('DOMContentLoaded', () => {
-  loadStateFromHash();
+  if (!loadStateFromHash()) loadStateFromStorage();
 
   // Sheet & Sub-tabs
   document.querySelectorAll('.sheet-tab').forEach(b => b.addEventListener('click', () => setSheet(b.dataset.sheet)));
@@ -3309,13 +3319,15 @@ document.addEventListener('DOMContentLoaded', () => {
       p10Real: R.pct.p10[T] / R.M.inflF[T],
     };
     document.getElementById('clearPinBtn').classList.remove('hidden');
-    updateDashboardUI();
+    try { localStorage.setItem('PWS_STATE_V1', JSON.stringify(state)); } catch (_) {}
+  updateDashboardUI();
     showToast('현재 전략이 비교 기준선(녹색 점선)으로 고정되었습니다.');
   });
   document.getElementById('clearPinBtn').addEventListener('click', () => {
     pinnedSnap = null;
     document.getElementById('clearPinBtn').classList.add('hidden');
-    updateDashboardUI();
+    try { localStorage.setItem('PWS_STATE_V1', JSON.stringify(state)); } catch (_) {}
+  updateDashboardUI();
   });
 
   // 5,000-run Precision Button
@@ -3373,6 +3385,7 @@ document.addEventListener('DOMContentLoaded', () => {
     pinnedSnap = null;
     document.getElementById('clearPinBtn').classList.add('hidden');
     syncStressBtns();
+    try { localStorage.removeItem('PWS_STATE_V1'); } catch (_) {}
     try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { try { location.hash = ''; } catch (_2) {} }
     syncControlsFromState();
     runFastSimulation();
