@@ -21,6 +21,7 @@ export function AdvancedSettingsPanel({
 }: AdvancedSettingsPanelProps) {
   const { state, updateState, updateAssetParam, resetAssetParams } = useSimulator();
   const isBoot = state.engine === 'bootstrap';
+  const isFatTail = state.engine === 'fat_tail';
   const { divW } = getPortfolioSummaryMetrics(state);
 
   const helpBtn = (key: HelpKey, label: string, accent = false) => (
@@ -60,6 +61,7 @@ export function AdvancedSettingsPanel({
           >
             <option value="parametric">모드 A · 정규분포</option>
             <option value="bootstrap">모드 B · 역사 부트스트랩</option>
+            <option value="fat_tail">모드 C · 실증상관·꼬리위험 (Student-t)</option>
           </select>
         </label>
         <label className="block space-y-1">
@@ -88,7 +90,14 @@ export function AdvancedSettingsPanel({
 
       {/* Engine Description */}
       <div className="rounded-lg border border-slate-200 bg-white/90 p-2.5 text-[11px] leading-relaxed text-slate-600 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300">
-        {!isBoot ? (
+        {isFatTail ? (
+          <div>
+            <b className="text-blue-600 dark:text-sky-400">모드 C (실증상관 · Student-t):</b> 2005–2024년
+            8×8 실제 자산 상관계수(Cholesky)와 두꺼운 꼬리 분포(Student-t, 자유도 5), 로그정규 복리를
+            결합했습니다. 미래 기대수익은 보수적 가정치를 유지하면서도 <b>위기 시 동반 급락과 변동성 드래그</b>를
+            현실적으로 반영합니다.
+          </div>
+        ) : !isBoot ? (
           <div>
             <b className="text-blue-600 dark:text-sky-400">모드 A (정규분포):</b> 아래 설정된 자산별
             기대수익률(μ)·변동성(σ)·상관계수(ρ)를 바탕으로 매월 종 모양 확률 난수를 생성합니다. 미래 기대치를
@@ -105,23 +114,34 @@ export function AdvancedSettingsPanel({
 
       {!isBoot ? (
         <div className="grid grid-cols-2 gap-2.5">
-          <label className="block space-y-1">
-            <span className="flex items-center justify-between text-slate-500 dark:text-slate-400">
-              <span>주식 간 상관계수 (ρ)</span>
-              {helpBtn('rho', '주식 간 상관계수')}
-            </span>
-            <input
-              type="number"
-              step={0.05}
-              min={0}
-              max={0.95}
-              value={state.rho}
-              onChange={(e) =>
-                updateState({ rho: Math.max(0, Math.min(0.95, parseFloat(e.target.value) || 0)) })
-              }
-              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-right font-semibold tabular dark:border-slate-700 dark:bg-slate-900"
-            />
-          </label>
+          {isFatTail ? (
+            <div className="space-y-1">
+              <span className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                <span>자산 간 상관관계</span>
+              </span>
+              <div className="flex h-[34px] items-center justify-center rounded-lg border border-blue-200 bg-blue-50/70 px-2 text-[11px] font-semibold text-blue-700 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-300">
+                실증 8×8 상관행렬 자동 적용
+              </div>
+            </div>
+          ) : (
+            <label className="block space-y-1">
+              <span className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                <span>주식 간 상관계수 (ρ)</span>
+                {helpBtn('rho', '주식 간 상관계수')}
+              </span>
+              <input
+                type="number"
+                step={0.05}
+                min={0}
+                max={0.95}
+                value={state.rho}
+                onChange={(e) =>
+                  updateState({ rho: Math.max(0, Math.min(0.95, parseFloat(e.target.value) || 0)) })
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-right font-semibold tabular dark:border-slate-700 dark:bg-slate-900"
+              />
+            </label>
+          )}
           <label className="block space-y-1">
             <span className="flex items-center justify-between text-slate-500 dark:text-slate-400">
               <span>리밸런싱 방식</span>

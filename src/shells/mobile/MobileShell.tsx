@@ -24,19 +24,23 @@ import { GoalSavingsForm } from '../../components/controls/GoalSavingsForm';
 import { LifeEventsEditor } from '../../components/controls/LifeEventsEditor';
 import { PortfolioEditor } from '../../components/controls/PortfolioEditor';
 import { EventTimeline } from '../../components/results/EventTimeline';
+import { GoalStrategyFinder } from '../../components/results/GoalStrategyFinder';
 import { KpiCards } from '../../components/results/KpiCards';
 import { RawDataSheet } from '../../components/results/RawDataSheet';
+import { StrategyDetailContent } from '../../components/results/StrategyDetailContent';
 import { StressTestBar } from '../../components/results/StressTestBar';
 import { WhatIfPanels } from '../../components/results/WhatIfPanels';
 import { YearlyQuantileTable } from '../../components/results/YearlyQuantileTable';
 import { PERSONAS } from '../../data/presets';
-import { useSimulator } from '../../state/SimulatorContext';
+import { formatEngineLabel, useSimulator } from '../../state/SimulatorContext';
 import type {
+  EngineMode,
   HelpKey,
   MetricId,
   MobileSubTabId,
   MobileTabId,
   PersonaKey,
+  StrategyEvalResult,
 } from '../../types/simulator';
 import { fmtMan } from '../../utils/format';
 import { BottomNavBar } from './BottomNavBar';
@@ -46,6 +50,7 @@ import { MiniKpiStrip } from './MiniKpiStrip';
 type SheetState =
   | { kind: 'metric'; id: MetricId }
   | { kind: 'help'; key: HelpKey }
+  | { kind: 'strategy'; item: StrategyEvalResult; engine: EngineMode }
   | { kind: 'menu' }
   | null;
 
@@ -62,6 +67,7 @@ export function MobileShell() {
     pinCurrentStrategy,
     clearPin,
     applyPersona,
+    applyStrategyPreset,
     runPrecision5000,
     isRunning5k,
     progPct,
@@ -75,9 +81,7 @@ export function MobileShell() {
   const [subTab, setSubTab] = useState<MobileSubTabId>('alloc');
   const [sheet, setSheet] = useState<SheetState>(null);
 
-  const engineShort = lastSim
-    ? `${state.engine === 'bootstrap' ? '역사' : '정규'} ${lastSim.N.toLocaleString()}회`
-    : '계산 중';
+  const engineShort = lastSim ? formatEngineLabel(state.engine, lastSim.N, true) : '계산 중';
 
   const isReal = viewMode === 'real';
   const T = lastSim?.T ?? 0;
@@ -281,6 +285,18 @@ export function MobileShell() {
           </>
         )}
 
+        {tab === 'finder' && (
+          <GoalStrategyFinder
+            compact
+            onAppliedStrategy={() => {
+              setTab('summary');
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onOpenStrategySheet={(item, engine) => setSheet({ kind: 'strategy', item, engine })}
+            onOpenEngineHelp={() => setSheet({ kind: 'help', key: 'engine' })}
+          />
+        )}
+
         {tab === 'portfolio' && (
           <>
             <GoalSavingsForm compact />
@@ -312,7 +328,7 @@ export function MobileShell() {
         }}
       />
 
-      {/* Unified Slide-up BottomSheet for Metrics, Help, and Utility Menu */}
+      {/* Unified Slide-up BottomSheet for Metrics, Help, Strategy Detail, and Utility Menu */}
       <BottomSheet
         open={sheet !== null}
         title={
@@ -320,12 +336,26 @@ export function MobileShell() {
             ? '자산 지표 상세'
             : sheet?.kind === 'help'
               ? '설정 도움말'
-              : '메뉴 및 도구'
+              : sheet?.kind === 'strategy'
+                ? '전략 상세 분석'
+                : '메뉴 및 도구'
         }
         onClose={() => setSheet(null)}
       >
         {sheet?.kind === 'metric' && <MetricDetailContent metricId={sheet.id} />}
         {sheet?.kind === 'help' && <HelpDetailContent helpKey={sheet.key} />}
+        {sheet?.kind === 'strategy' && (
+          <StrategyDetailContent
+            item={sheet.item}
+            engine={sheet.engine}
+            onApply={() => {
+              applyStrategyPreset(sheet.item.preset, sheet.engine);
+              setSheet(null);
+              setTab('summary');
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+          />
+        )}
         {sheet?.kind === 'menu' && (
           <div className="space-y-2 text-sm">
             <button

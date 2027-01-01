@@ -34,14 +34,18 @@ personal-wealth-simulator-KR/
     ├── data/
     │   ├── assets.ts           # ASSET_DEFS(8종), TOP_GROUPS(5), US_ETFS(4)
     │   ├── presets.ts          # TOP_PRESETS, US_PRESETS, EVENT_TEMPLATES, PERSONAS, ADV_HELP
+    │   ├── strategies.ts       # STRATEGY_PRESETS (16종 큐레이션 전략)
     │   ├── historicalAnchors.ts# 2005–2024 연간 수익률 앵커 및 주요 위기 충격
     │   └── historicalDb.ts     # buildHistoricalDB, calcSeriesStats, 포트폴리오 시계열
     ├── engine/                 # 순수 계산 모듈 (DOM / window / React 의존 금지)
     │   ├── prng.ts             # mulberry32, hashSeed, strHash, makeNormal
+    │   ├── correlation.ts      # 실증 8×8 상관행렬, Shrinkage, Cholesky, 공분산 σ
     │   ├── rebalance.ts        # allocateBuy, withdrawPortfolio, rebalanceLocked
     │   ├── metrics.ts          # 단일 자산 / 미국 조합 / 포트폴리오 요약 지표
-    │   ├── model.ts            # prepareSimModel
+    │   ├── model.ts            # prepareSimModel (모드 A/B/C 모델 생성)
     │   ├── monteCarlo.ts       # simulateSinglePath, Sync/Async 실행, summarizeBuffers
+    │   ├── goalSolver.ts       # 목표 순자산 역산 이분탐색 솔버, 완화 레버, 감내 위험
+    │   ├── strategyEvaluator.ts# 16전략 + 현재 포트폴리오 정적/비동기 MC 평가
     │   ├── whatIf.ts           # 저축 ±10% 민감도, 배당 2×2 조합
     │   └── __tests__/          # Vitest 단위·회귀 테스트 (레거시 골든 패리티 포함)
     ├── utils/
@@ -54,12 +58,12 @@ personal-wealth-simulator-KR/
     │   └── __tests__/          # 상태 호환성·CSV 파싱 테스트
     ├── components/
     │   ├── common/             # CommaNumberInput, Toast, Help/Metric 콘텐츠
-    │   ├── charts/             # ChartCanvas, FanChart, StackAssetChart, DividendChart, DistributionChart, RawGrowthChart
+    │   ├── charts/             # ChartCanvas, FanChart, StackAssetChart, DividendChart, DistributionChart, RawGrowthChart, StrategyFrontierChart
     │   ├── controls/           # GoalSavingsForm, PortfolioEditor, AdvancedSettingsPanel, LifeEventsEditor
-    │   └── results/            # KpiCards, StressTestBar, EventTimeline, YearlyQuantileTable, WhatIfPanels, RawDataSheet
+    │   └── results/            # KpiCards, StressTestBar, EventTimeline, YearlyQuantileTable, WhatIfPanels, StrategyDetailContent, GoalStrategyFinder, RawDataSheet
     └── shells/
-        ├── desktop/            # DesktopShell (2열 대시보드 + FloatingPopover)
-        └── mobile/             # MobileShell (4탭 BottomNav + MiniKpiStrip + BottomSheet)
+        ├── desktop/            # DesktopShell (2열 대시보드 + 목표 역산 탭 + FloatingPopover)
+        └── mobile/             # MobileShell (5탭 BottomNav + MiniKpiStrip + BottomSheet)
 ```
 
 ## 3. 개발 및 검증 명령어
@@ -76,9 +80,10 @@ npm run preview      # 빌드 결과물 프리뷰 서버
 ## 4. 핵심 불변식 (절대 깨면 안 되는 규칙)
 
 1. **금융·수치 재현성 (Deterministic Parity)**
-   - `mulberry32`, `hashSeed`, `strHash`, `makeNormal` 및 `prepareSimModel` / `simulateSinglePath`의 난수 호출 순서와 수식을 임의로 변경하지 마세요.
+   - `mulberry32`, `hashSeed`, `strHash`, `makeNormal` 및 모드 A(`parametric`)·모드 B(`bootstrap`)의 난수 호출 순서와 수식을 임의로 변경하지 마세요.
+   - 모드 C(`fat_tail`) 추가·수정 시에도 모드 A/B 기존 골든 패리티 테스트(`simulation.test.ts`)는 수정 없이 100% 통과해야 합니다.
    - 동일 `seed`·동일 설정에서는 항상 동일한 결과가 나와야 합니다.
-   - 엔진 수식을 의도적으로 수정할 경우 반드시 `SPEC.md`를 먼저 갱신하고 `src/engine/__tests__/simulation.test.ts`의 기준값을 함께 업데이트하세요.
+   - 엔진 수식을 의도적으로 수정할 경우 반드시 `SPEC.md`를 먼저 갱신하고 테스트 기준값을 함께 업데이트하세요.
 2. **저장 상태 및 공유 URL 하위 호환성**
    - `localStorage` 키 `PWS_STATE_V1` 및 URL 해시 `#s=<base64-json>` 포맷의 하위 호환성을 유지하세요.
    - 새 상태 필드는 반드시 선택적(optional)이거나 기본값을 제공하고, `sanitizeState()`에서 누락·구버전 데이터를 안전하게 보정하세요.

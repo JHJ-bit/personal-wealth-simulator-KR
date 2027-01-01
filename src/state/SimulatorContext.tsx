@@ -7,6 +7,7 @@ import { runWhatIfComparisons } from '../engine/whatIf';
 import type {
   DivCompRow,
   DivViewMode,
+  EngineMode,
   EventTemplateKey,
   HistoricalDB,
   LifeEvent,
@@ -17,6 +18,7 @@ import type {
   ShellMode,
   SimResult,
   SimState,
+  StrategyPreset,
   StressKey,
   TopPresetKey,
   UsPresetKey,
@@ -37,6 +39,22 @@ import {
   saveThemeMode,
 } from '../utils/persistence';
 import { makeDefaultAssetParams, makeDefaultState } from './defaults';
+
+export function formatEngineLabel(engine: EngineMode, n: number, compact = false): string {
+  const name =
+    engine === 'bootstrap'
+      ? compact
+        ? '역사'
+        : '역사 데이터'
+      : engine === 'fat_tail'
+        ? compact
+          ? '실증·t'
+          : '실증상관·t'
+        : compact
+          ? '정규'
+          : '정규분포';
+  return `${name} ${n.toLocaleString()}회`;
+}
 
 interface SimulatorContextValue {
   state: SimState;
@@ -69,6 +87,7 @@ interface SimulatorContextValue {
   applyTopPreset: (key: TopPresetKey) => void;
   applyUsPreset: (key: UsPresetKey) => void;
   applyPersona: (key: PersonaKey) => void;
+  applyStrategyPreset: (preset: StrategyPreset, engineOverride?: EngineMode) => void;
   addEvent: (tplKey: EventTemplateKey) => void;
   updateEvent: (idx: number, patch: Partial<LifeEvent>, immediate?: boolean) => void;
   deleteEvent: (idx: number) => void;
@@ -342,6 +361,24 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         true,
       );
       showToast('시나리오 프리셋이 적용되었습니다.');
+    },
+    [updateState, showToast],
+  );
+
+  const applyStrategyPreset = useCallback(
+    (preset: StrategyPreset, engineOverride?: EngineMode) => {
+      updateState(
+        {
+          topWeights: preset.topWeights.slice() as SimState['topWeights'],
+          topLocks: [false, false, false, false, false],
+          usWeights: preset.usWeights.slice() as SimState['usWeights'],
+          usLocks: [false, false, false, false],
+          rebal: preset.rebal,
+          ...(engineOverride ? { engine: engineOverride } : {}),
+        },
+        true,
+      );
+      showToast(`"${preset.name}" 전략이 시뮬레이터에 적용되었습니다.`);
     },
     [updateState, showToast],
   );
@@ -627,6 +664,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       applyTopPreset,
       applyUsPreset,
       applyPersona,
+      applyStrategyPreset,
       addEvent,
       updateEvent,
       deleteEvent,
@@ -679,6 +717,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       applyTopPreset,
       applyUsPreset,
       applyPersona,
+      applyStrategyPreset,
       addEvent,
       updateEvent,
       deleteEvent,

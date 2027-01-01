@@ -16,14 +16,14 @@ export type PersonaKey = 'starter' | 'fire' | 'family' | 'retire';
 
 export type EventKind = 'outflow' | 'inflow';
 export type EventMode = 'once' | 'annual' | 'monthly';
-export type EngineMode = 'parametric' | 'bootstrap';
+export type EngineMode = 'parametric' | 'bootstrap' | 'fat_tail';
 export type RebalMode = 'contrib' | 'annual' | 'none';
 export type ViewMode = 'real' | 'nominal';
 export type DivViewMode = 'annual' | 'cum';
-export type SheetId = 'sim' | 'data';
+export type SheetId = 'sim' | 'finder' | 'data';
 export type SubTabId = 'alloc' | 'table' | 'dist';
 export type MobileSubTabId = 'alloc' | 'table' | 'dist' | 'whatif';
-export type MobileTabId = 'summary' | 'portfolio' | 'events' | 'data';
+export type MobileTabId = 'summary' | 'finder' | 'portfolio' | 'events' | 'data';
 export type RawViewId = 'annual' | 'monthly' | 'growth';
 export type StressKey = 'crash' | 'highInfl' | 'pause';
 export type ShellMode = 'auto' | 'desktop' | 'mobile';
@@ -152,6 +152,12 @@ export interface SimOptions {
   pause?: boolean;
 }
 
+export interface FatTailModel {
+  L: Float64Array; // flat A*A lower-triangular Cholesky matrix
+  df: number; // Student-t degrees of freedom (5)
+  muLog: Float64Array; // Jensen-corrected log-normal monthly drift
+}
+
 export interface SimModel {
   Y: number;
   T: number;
@@ -165,6 +171,7 @@ export interface SimModel {
   risky: Uint8Array;
   bondB: Float64Array;
   boot: { n: number; block: number; mat: Float64Array[] } | null;
+  fatTail: FatTailModel | null;
   rho: number;
   rebalMode: RebalMode;
   annualRebal: boolean;
@@ -279,3 +286,70 @@ export interface HelpContent {
   meaning: string;
   avg: string;
 }
+
+export type StrategyTier = 'simple' | 'classic' | 'focused' | 'complex';
+
+export interface StrategyPreset {
+  id: string;
+  name: string;
+  shortName: string;
+  tier: StrategyTier;
+  tierLabel: string;
+  tagline: string;
+  topWeights: [number, number, number, number, number];
+  usWeights: [number, number, number, number];
+  rebal: RebalMode;
+  etfGuide: string[];
+  strongWhen: string[];
+  weakWhen: string[];
+  suitableFor: string;
+}
+
+export type GoalFeasibility = 'easy' | 'moderate' | 'challenging' | 'extreme';
+
+export interface GoalRequirementResult {
+  reqNominalCagr: number;
+  reqRealCagr: number;
+  alreadyAchievable: boolean;
+  unrealistic: boolean;
+  feasibility: GoalFeasibility;
+  totalPrincipalNom: number;
+  totalOutflowNom: number;
+  terminalAtZeroReal: number;
+  savingsPlus20ReqNom: number;
+  horizonPlus5ReqNom: number | null;
+}
+
+export interface StrategyEvalResult {
+  preset: StrategyPreset;
+  isCurrentPortfolio?: boolean;
+  expectedMu: number;
+  expectedGeoMu: number;
+  expectedDiv: number;
+  expectedSigma: number;
+  histCagr: number;
+  histMdd: number;
+  pTarget: number | null;
+  pBench: number | null;
+  pShortfall: number | null;
+  p10Real: number | null;
+  p50Real: number | null;
+  p90Real: number | null;
+  p10Nom: number | null;
+  p50Nom: number | null;
+  p90Nom: number | null;
+  mcReady: boolean;
+}
+
+export interface TolerableRiskSummary {
+  mode: 'achievable' | 'stretch' | 'pending';
+  minSigma: number;
+  maxSigma: number;
+  minHistMdd: number;
+  maxHistMdd: number;
+  recommended: StrategyEvalResult | null;
+  bestProbStrategy: StrategyEvalResult | null;
+  achieverCount: number;
+  highConfidenceCount: number;
+}
+

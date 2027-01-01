@@ -22,12 +22,13 @@ import { LifeEventsEditor } from '../../components/controls/LifeEventsEditor';
 import { PortfolioEditor } from '../../components/controls/PortfolioEditor';
 import { EventTimeline } from '../../components/results/EventTimeline';
 import { KpiCards } from '../../components/results/KpiCards';
+import { GoalStrategyFinder } from '../../components/results/GoalStrategyFinder';
 import { RawDataSheet } from '../../components/results/RawDataSheet';
 import { StressTestBar } from '../../components/results/StressTestBar';
 import { WhatIfPanels } from '../../components/results/WhatIfPanels';
 import { YearlyQuantileTable } from '../../components/results/YearlyQuantileTable';
 import { PERSONAS } from '../../data/presets';
-import { useSimulator } from '../../state/SimulatorContext';
+import { formatEngineLabel, useSimulator } from '../../state/SimulatorContext';
 import type { HelpKey, MetricId, PersonaKey, SheetId, SubTabId } from '../../types/simulator';
 import { fmtMan } from '../../utils/format';
 import { FloatingPopover, type FloatingOverlay } from './FloatingPopover';
@@ -138,9 +139,7 @@ export function DesktopShell() {
     };
   }, [cancelHide]);
 
-  const engineLabel = lastSim
-    ? `${state.engine === 'bootstrap' ? '역사 데이터' : '정규분포'} ${lastSim.N.toLocaleString()}회`
-    : '계산 중…';
+  const engineLabel = lastSim ? formatEngineLabel(state.engine, lastSim.N, false) : '계산 중…';
 
   const isReal = viewMode === 'real';
   const T = lastSim?.T ?? 0;
@@ -192,6 +191,19 @@ export function DesktopShell() {
               }`}
             >
               시뮬레이션
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sheet === 'finder'}
+              onClick={() => setSheet('finder')}
+              className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
+                sheet === 'finder'
+                  ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-900 dark:text-sky-400'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+              }`}
+            >
+              목표 역산 · 전략 탐색
             </button>
             <button
               type="button"
@@ -462,6 +474,14 @@ export function DesktopShell() {
               </section>
             </div>
           </>
+        ) : sheet === 'finder' ? (
+          <GoalStrategyFinder
+            onAppliedStrategy={() => {
+              setSheet('sim');
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onOpenEngineHelp={(el) => handleOpenHelp('engine', el)}
+          />
         ) : (
           <RawDataSheet />
         )}

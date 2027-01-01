@@ -1,11 +1,13 @@
 import { ASSET_DEFS } from '../data/assets';
 import type {
   ActiveEventMeta,
+  FatTailModel,
   HistoricalDB,
   SimModel,
   SimOptions,
   SimState,
 } from '../types/simulator';
+import { choleskyDecompose, computeEmpiricalCorrelation } from './correlation';
 
 /** Build monthly simulation model (all amounts in 만원 internally) */
 export function prepareSimModel(
@@ -57,6 +59,17 @@ export function prepareSimModel(
     const block = Math.max(1, Math.min(n, state.blockMonths | 0));
     const mat = ASSET_DEFS.map((d) => db.series[d.key] || db.series.SP500);
     boot = { n, block, mat };
+  }
+
+  let fatTail: FatTailModel | null = null;
+  if (state.engine === 'fat_tail') {
+    const corr = computeEmpiricalCorrelation(db, 0.05);
+    const L = choleskyDecompose(corr, A);
+    const muLog = new Float64Array(A);
+    for (let i = 0; i < A; i++) {
+      muLog[i] = Math.log(Math.max(1e-6, 1 + muM[i])) - 0.5 * sgM[i] * sgM[i];
+    }
+    fatTail = { L, df: 5, muLog };
   }
 
   const inflF = new Float64Array(T + 1);
@@ -129,6 +142,7 @@ export function prepareSimModel(
     risky,
     bondB,
     boot,
+    fatTail,
     rho: Math.max(0, Math.min(0.95, state.rho)),
     rebalMode: state.rebal || 'contrib',
     annualRebal: state.rebal === 'annual',

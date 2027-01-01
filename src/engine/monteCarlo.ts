@@ -35,6 +35,8 @@ export function simulateSinglePath(
 
   const defBuf = new Float64Array(A);
   const idxBuf = new Int32Array(A);
+  const rawU = M.fatTail ? new Float64Array(A) : null;
+  const corrZ = M.fatTail ? new Float64Array(A) : null;
   const sqR = Math.sqrt(M.rho);
   const sqR1 = Math.sqrt(1 - M.rho);
   const loanRateM = 0.045 / 12;
@@ -95,6 +97,24 @@ export function simulateSinglePath(
         bootK++;
       }
       bootLeft--;
+    } else if (M.fatTail) {
+      const FT = M.fatTail;
+      const u = rawU!;
+      const cz = corrZ!;
+      for (let i = 0; i < A; i++) u[i] = normal();
+      let chiSq = 0;
+      for (let k = 0; k < FT.df; k++) {
+        const g = normal();
+        chiSq += g * g;
+      }
+      const tScale = Math.sqrt((FT.df - 2) / Math.max(1e-6, chiSq));
+      for (let i = 0; i < A; i++) {
+        let y = 0;
+        const rowOffset = i * A;
+        for (let j = 0; j <= i; j++) y += FT.L[rowOffset + j] * u[j];
+        const z = y * tScale;
+        cz[i] = z > 6 ? 6 : z < -6 ? -6 : z;
+      }
     } else {
       fEq = normal();
     }
@@ -104,6 +124,8 @@ export function simulateSinglePath(
       let rTot: number;
       if (M.boot) {
         rTot = M.boot.mat[i][bootK];
+      } else if (M.fatTail) {
+        rTot = Math.exp(M.fatTail.muLog[i] + M.sgM[i] * corrZ![i]) - 1;
       } else {
         let z: number;
         if (M.risky[i]) z = sqR * fEq + sqR1 * normal();

@@ -118,7 +118,7 @@ export function sanitizeState(raw: unknown): SimState {
     usWeights: sanitizeWeights(obj.usWeights, def.usWeights),
     usLocks: sanitizeLocks(obj.usLocks, def.usLocks),
     usOpen: typeof obj.usOpen === 'boolean' ? obj.usOpen : def.usOpen,
-    engine: obj.engine === 'bootstrap' ? 'bootstrap' : 'parametric',
+    engine: obj.engine === 'bootstrap' || obj.engine === 'fat_tail' ? obj.engine : 'parametric',
     inflation: sanitizeNumber(obj.inflation, def.inflation, 0, 0.15),
     rho: sanitizeNumber(obj.rho, def.rho, 0, 0.95),
     rebal: obj.rebal === 'annual' || obj.rebal === 'none' ? obj.rebal : 'contrib',
