@@ -1,5 +1,13 @@
 import { useMemo } from 'react';
-import { AlertTriangle, ArrowRight, CheckCircle2, Compass, TrendingUp } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Compass,
+  Plus,
+  TrendingUp,
+} from 'lucide-react';
 import { TOP_GROUPS } from '../../data/assets';
 import { analyzeExpectedReturnPlaybook } from '../../engine/goalSolver';
 import { useSimulator } from '../../state/SimulatorContext';
@@ -78,6 +86,8 @@ export function ExpectedReturnGuide({
     state,
     userExpectedReturn,
     setUserExpectedReturn,
+    compareIds,
+    toggleCompareStrategy,
     updateState,
     showToast,
   } = useSimulator();
@@ -86,6 +96,9 @@ export function ExpectedReturnGuide({
     () => analyzeExpectedReturnPlaybook(state, userExpectedReturn, includeEvents, evals),
     [state, userExpectedReturn, includeEvents, evals],
   );
+
+  const hasAge =
+    typeof state.currentAge === 'number' && isFinite(state.currentAge) && state.currentAge > 0;
 
   const reality = REALITY_META[guide.realityTier];
   const progressPct = Math.max(0, Math.min(100, guide.achievementRatio * 100));
@@ -309,7 +322,13 @@ export function ExpectedReturnGuide({
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5 tabular">
                   <span className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
-                    {guide.reqYears !== null ? `${guide.reqYears.toFixed(1)}년` : '50년 초과'}
+                    {guide.reqYears !== null
+                      ? `${guide.reqYears.toFixed(1)}년${
+                          hasAge
+                            ? ` (약 ${Math.round(state.currentAge! + guide.reqYears)}세)`
+                            : ''
+                        }`
+                      : '50년 초과'}
                   </span>
                   {guide.deltaYears !== null && (
                     <span
@@ -405,12 +424,17 @@ export function ExpectedReturnGuide({
             <div className="space-y-2">
               {guide.matchedStrategies.map((item) => {
                 const p = item.preset;
+                const isCompared = compareIds.includes(p.id);
                 const probText =
                   item.mcReady && item.pTarget !== null ? `${(item.pTarget * 100).toFixed(1)}%` : '…';
                 return (
                   <div
                     key={p.id}
-                    className="space-y-2 rounded-xl border border-slate-200 bg-white p-3 transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
+                    className={`space-y-2 rounded-xl border p-3 transition ${
+                      isCompared
+                        ? 'border-emerald-300 bg-emerald-50/20 dark:border-emerald-800 dark:bg-emerald-950/15'
+                        : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
+                    }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -452,20 +476,32 @@ export function ExpectedReturnGuide({
                           MDD <b className="text-rose-600 dark:text-rose-400">{fmtPct(item.histMdd, 0)}</b>
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleCompareStrategy(p.id)}
+                          className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-1 text-[11px] font-bold transition ${
+                            isCompared
+                              ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {isCompared ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                          <span>비교</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => onSelectStrategy(item)}
-                          className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                         >
                           상세
                         </button>
                         <button
                           type="button"
                           onClick={() => onApplyStrategy(item)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+                          className="inline-flex items-center gap-0.5 rounded-lg bg-blue-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
                         >
-                          <span>실험실에서 테스트</span>
+                          <span>실험실</span>
                           <ArrowRight className="h-3 w-3" />
                         </button>
                       </div>

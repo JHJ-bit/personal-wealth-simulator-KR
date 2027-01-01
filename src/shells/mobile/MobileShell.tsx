@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Sun,
   Target,
+  Undo2,
   Upload,
 } from 'lucide-react';
 import { DistributionChart } from '../../components/charts/DistributionChart';
@@ -19,8 +20,10 @@ import { StackAssetChart } from '../../components/charts/StackAssetChart';
 import { HelpDetailContent } from '../../components/common/HelpDetailContent';
 import { MetricDetailContent } from '../../components/common/MetricDetailContent';
 import { Toast } from '../../components/common/Toast';
+import { UndoDeltaBar } from '../../components/common/UndoDeltaBar';
 import { AdvancedSettingsPanel } from '../../components/controls/AdvancedSettingsPanel';
 import { GoalSavingsForm } from '../../components/controls/GoalSavingsForm';
+import { InlineQuickTuner } from '../../components/controls/InlineQuickTuner';
 import { LifeEventsEditor } from '../../components/controls/LifeEventsEditor';
 import { PortfolioEditor } from '../../components/controls/PortfolioEditor';
 import { EventTimeline } from '../../components/results/EventTimeline';
@@ -65,6 +68,10 @@ const TIER_KEYS: StrategyTier[] = ['simple', 'classic', 'focused', 'complex'];
 export function MobileShell() {
   const {
     state,
+    compareIds,
+    toggleCompareStrategy,
+    canUndo,
+    undo,
     lastSim,
     viewMode,
     setViewMode,
@@ -143,6 +150,16 @@ export function MobileShell() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {canUndo && (
+              <button
+                type="button"
+                onClick={undo}
+                aria-label="직전 변경 되돌리기"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-700 dark:border-sky-800 dark:bg-sky-950/70 dark:text-sky-300"
+              >
+                <Undo2 className="h-4 w-4" />
+              </button>
+            )}
             {/* Quick Real/Nominal Pill */}
             <button
               type="button"
@@ -296,19 +313,20 @@ export function MobileShell() {
               </div>
             )}
 
-            {/* Main Fan Chart Card */}
+            {/* Main Fan Chart Card + Inline 1-Thumb Quick Tuner */}
             <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold">순자산 몬테카를로 팬 차트</h2>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {isReal ? '실질 (현재가치)' : '명목 금액'} · 주황 점선: 가구 평균(4.98억)
+                    {isReal ? '실질 (현재가치)' : '명목 금액'} · 차트 아래 슬라이더로 즉시 조작
                   </p>
                 </div>
               </div>
 
               <StressTestBar scrollable />
               <FanChart compact />
+              <InlineQuickTuner mode="lab" compact />
               <EventTimeline />
             </section>
 
@@ -402,6 +420,12 @@ export function MobileShell() {
           <StrategyDetailContent
             item={sheet.item}
             engine={sheet.engine}
+            isCompared={compareIds.includes(sheet.item.preset.id)}
+            onToggleCompare={() => toggleCompareStrategy(sheet.item.preset.id)}
+            onApplyStay={() => {
+              applyStrategyPreset(sheet.item.preset, sheet.engine);
+              setSheet(null);
+            }}
             onApply={() => {
               applyStrategyPreset(sheet.item.preset, sheet.engine);
               setSheet(null);
@@ -423,6 +447,20 @@ export function MobileShell() {
               <Monitor className="h-4 w-4" />
               <span>데스크탑 버전으로 전환</span>
             </button>
+
+            {canUndo && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSheet(null);
+                  undo();
+                }}
+                className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 font-medium dark:border-slate-700 dark:bg-slate-800"
+              >
+                <Undo2 className="h-4 w-4 text-blue-600 dark:text-sky-400" />
+                <span>직전 설정으로 되돌리기</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -527,6 +565,7 @@ export function MobileShell() {
         )}
       </BottomSheet>
 
+      <UndoDeltaBar mobile raisedForDock={tab === 'planner' && compareIds.length > 0} />
       <Toast bottomOffset="bottom-20" />
     </div>
   );

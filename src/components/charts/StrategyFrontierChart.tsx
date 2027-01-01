@@ -11,6 +11,7 @@ interface StrategyFrontierChartProps {
   evals: readonly StrategyEvalResult[];
   reqNominalCagr: number;
   userExpectedReturn?: number;
+  compareIds?: readonly string[];
   yMode: FrontierYAxisMode;
   selectedId: string | null;
   onSelectStrategy: (id: string) => void;
@@ -92,6 +93,7 @@ export function StrategyFrontierChart({
   evals,
   reqNominalCagr,
   userExpectedReturn,
+  compareIds = [],
   yMode,
   selectedId,
   onSelectStrategy,
@@ -103,6 +105,7 @@ export function StrategyFrontierChart({
     const tc = getChartThemeColors(darkMode);
     const presets = evals.filter((e) => !e.isCurrentPortfolio);
     const current = evals.find((e) => e.isCurrentPortfolio) ?? null;
+    const compareSet = new Set(compareIds);
 
     const mapPoint = (e: StrategyEvalResult) => ({
       x: +(e.expectedSigma * 100).toFixed(2),
@@ -174,18 +177,24 @@ export function StrategyFrontierChart({
             label: '16개 프리셋 전략',
             data: presetPts as unknown as Array<{ x: number; y: number }>,
             backgroundColor: presetPts.map((p) => pointColor(p.evalItem.pTarget, darkMode)),
-            borderColor: presetPts.map((p) =>
-              p.evalItem.preset.id === selectedId
-                ? darkMode
-                  ? '#f8fafc'
-                  : '#0f172a'
-                : 'rgba(255,255,255,0.85)',
-            ),
-            borderWidth: presetPts.map((p) => (p.evalItem.preset.id === selectedId ? 3 : 1.5)),
-            pointRadius: presetPts.map((p) =>
-              p.evalItem.preset.id === selectedId ? (compact ? 9 : 11) : compact ? 6.5 : 8,
-            ),
-            pointHoverRadius: compact ? 9 : 11,
+            borderColor: presetPts.map((p) => {
+              const id = p.evalItem.preset.id;
+              if (id === selectedId || compareSet.has(id)) {
+                return darkMode ? '#f8fafc' : '#0f172a';
+              }
+              return 'rgba(255,255,255,0.85)';
+            }),
+            borderWidth: presetPts.map((p) => {
+              const id = p.evalItem.preset.id;
+              return id === selectedId || compareSet.has(id) ? 3 : 1.5;
+            }),
+            pointRadius: presetPts.map((p) => {
+              const id = p.evalItem.preset.id;
+              if (id === selectedId) return compact ? 9.5 : 11.5;
+              if (compareSet.has(id)) return compact ? 8.5 : 10.5;
+              return compact ? 6.5 : 8;
+            }),
+            pointHoverRadius: compact ? 9.5 : 11.5,
           },
           {
             label: '★ 현재 내 포트폴리오',
@@ -279,6 +288,7 @@ export function StrategyFrontierChart({
     evals,
     reqNominalCagr,
     userExpectedReturn,
+    compareIds,
     yMode,
     selectedId,
     onSelectStrategy,

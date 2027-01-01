@@ -1,4 +1,4 @@
-import { ArrowRight, ShieldAlert, TrendingUp, Users } from 'lucide-react';
+import { ArrowRight, Check, Plus, ShieldAlert, TrendingUp, Users } from 'lucide-react';
 import { TOP_GROUPS } from '../../data/assets';
 import { useSimulator } from '../../state/SimulatorContext';
 import type { EngineMode, StrategyEvalResult } from '../../types/simulator';
@@ -20,10 +20,16 @@ export function StrategyDetailContent({
   item,
   engine,
   onApply,
+  onApplyStay,
+  isCompared = false,
+  onToggleCompare,
 }: {
   item: StrategyEvalResult;
   engine: EngineMode;
   onApply: () => void;
+  onApplyStay?: () => void;
+  isCompared?: boolean;
+  onToggleCompare?: () => void;
 }) {
   const { viewMode } = useSimulator();
   const isReal = viewMode === 'real';
@@ -208,14 +214,44 @@ export function StrategyDetailContent({
       </div>
 
       {!item.isCurrentPortfolio && (
-        <button
-          type="button"
-          onClick={onApply}
-          className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
-        >
-          <span>이 전략을 시뮬레이터에 적용하기</span>
-          <ArrowRight className="h-4 w-4" />
-        </button>
+        <div className="space-y-2 pt-1">
+          {(onToggleCompare || onApplyStay) && (
+            <div className={`grid gap-2 ${onToggleCompare && onApplyStay ? 'grid-cols-2' : 'grid-cols-1'}`}>
+              {onToggleCompare && (
+                <button
+                  type="button"
+                  onClick={onToggleCompare}
+                  className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition ${
+                    isCompared
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                  }`}
+                >
+                  {isCompared ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                  <span>{isCompared ? '비교함에 담김' : '비교함에 담기'}</span>
+                </button>
+              )}
+              {onApplyStay && (
+                <button
+                  type="button"
+                  onClick={onApplyStay}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 text-xs font-bold text-blue-700 hover:bg-blue-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>내 포트로 반영 (창 유지)</span>
+                </button>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={onApply}
+            className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+          >
+            <span>실험실에서 상세 테스트하기</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </div>
       )}
     </div>
   );

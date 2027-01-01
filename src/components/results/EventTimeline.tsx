@@ -1,5 +1,10 @@
 import { useSimulator } from '../../state/SimulatorContext';
-import { fmtMan, fmtPct } from '../../utils/format';
+import {
+  fmtEventPeriodLabel,
+  fmtMan,
+  fmtPct,
+  fmtYearWithAge,
+} from '../../utils/format';
 
 export function EventTimeline() {
   const { lastSim, state, viewMode } = useSimulator();
@@ -29,11 +34,12 @@ export function EventTimeline() {
       </div>
       <div className="flex flex-wrap gap-1.5 text-xs tabular">
         <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 dark:border-slate-700 dark:bg-slate-800">
-          시작 <b>{fmtMan(state.initWealth, false)}</b>
+          {fmtYearWithAge(0, state.currentAge, true)} <b>{fmtMan(state.initWealth, false)}</b>
         </span>
         {M.activeEvents.map((ae, idx) => {
           const pFail = R.evtShortProbs[idx] || 0;
           const warn = pFail >= 0.05;
+          const periodLabel = fmtEventPeriodLabel(ae.ev, M.Y, state.currentAge);
           return (
             <span
               key={`${idx}-${ae.yLabel}`}
@@ -44,7 +50,7 @@ export function EventTimeline() {
               }`}
             >
               <span>{ae.ev.icon || '📌'}</span>
-              <b>{ae.yLabel}</b>
+              <b>{periodLabel}</b>
               <span>{ae.ev.name}</span>
               {warn ? (
                 <b className="ml-0.5 text-rose-600 dark:text-rose-300">(부족위험 {fmtPct(pFail, 0)})</b>
@@ -55,7 +61,7 @@ export function EventTimeline() {
           );
         })}
         <span className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 font-semibold text-blue-800 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200">
-          {M.Y}년차 중앙값 {fmtMan(endVal, false)}
+          {fmtYearWithAge(M.Y, state.currentAge, true)} 중앙값 {fmtMan(endVal, false)}
         </span>
       </div>
     </div>

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { allocateBuy, rebalanceLocked, withdrawPortfolio } from '../rebalance';
+import {
+  allocateBuy,
+  rebalanceLocked,
+  scaleTotalEquityWeight,
+  withdrawPortfolio,
+} from '../rebalance';
 
 describe('rebalanceLocked', () => {
   it('matches legacy largest-remainder golden result and preserves locked weights', () => {
@@ -38,6 +43,30 @@ describe('rebalanceLocked', () => {
   });
 });
 
+describe('scaleTotalEquityWeight', () => {
+  it('preserves locked assets and sums strictly to 100%', () => {
+    const weights: [number, number, number, number, number] = [75, 0, 5, 10, 10];
+    const locks: [boolean, boolean, boolean, boolean, boolean] = [false, true, true, false, false];
+
+    const res = scaleTotalEquityWeight(weights, 60, locks);
+    expect(res.locksReleased).toBe(false);
+    expect(res.weights[1]).toBe(0); // locked KOSPI untouched
+    expect(res.weights[2]).toBe(5); // locked TLT untouched
+    expect(res.weights[0] + res.weights[1]).toBe(60);
+    expect(res.weights.reduce((a, b) => a + b, 0)).toBe(100);
+  });
+
+  it('handles 0% -> 80% and 100% -> 40% transitions cleanly', () => {
+    const fromZero = scaleTotalEquityWeight([0, 0, 20, 40, 40], 80);
+    expect(fromZero.weights[0] + fromZero.weights[1]).toBe(80);
+    expect(fromZero.weights.reduce((a, b) => a + b, 0)).toBe(100);
+
+    const fromFull = scaleTotalEquityWeight([80, 20, 0, 0, 0], 40);
+    expect(fromFull.weights[0] + fromFull.weights[1]).toBe(40);
+    expect(fromFull.weights.reduce((a, b) => a + b, 0)).toBe(100);
+  });
+});
+
 describe('allocateBuy & withdrawPortfolio', () => {
   it('buys underweight assets first without selling', () => {
     const vals = new Float64Array([90, 10]);
@@ -59,3 +88,4 @@ describe('allocateBuy & withdrawPortfolio', () => {
     expect(vals[1]).toBe(0);
   });
 });
+

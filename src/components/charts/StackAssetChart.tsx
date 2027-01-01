@@ -2,11 +2,11 @@ import { useMemo } from 'react';
 import type { ChartConfiguration, ChartDataset } from 'chart.js/auto';
 import { TOP_GROUPS } from '../../data/assets';
 import { useSimulator } from '../../state/SimulatorContext';
-import { fmtAxisMan, fmtMan } from '../../utils/format';
+import { fmtAxisMan, fmtAxisYear, fmtMan, fmtYearWithAge } from '../../utils/format';
 import { ChartCanvas, getChartThemeColors } from './ChartCanvas';
 
 export function StackAssetChart({ compact = false }: { compact?: boolean }) {
-  const { lastSim, viewMode, darkMode } = useSimulator();
+  const { state, lastSim, viewMode, darkMode } = useSimulator();
 
   const finalItems = useMemo(() => {
     if (!lastSim) return [];
@@ -82,7 +82,12 @@ export function StackAssetChart({ compact = false }: { compact?: boolean }) {
             type: 'linear',
             min: 0,
             max: Y,
-            ticks: { color: tc.text, font: { size: compact ? 10 : 11 }, stepSize: Y > 25 ? 5 : 2, callback: (v) => `${v}년` },
+            ticks: {
+              color: tc.text,
+              font: { size: compact ? 10 : 11 },
+              stepSize: Y > 15 ? 5 : 2,
+              callback: (v) => fmtAxisYear(Number(v), state.currentAge, compact),
+            },
             grid: { color: tc.grid },
           },
           y: {
@@ -93,11 +98,22 @@ export function StackAssetChart({ compact = false }: { compact?: boolean }) {
         },
         plugins: {
           legend: { labels: { color: tc.text, boxWidth: 10, font: { size: compact ? 10 : 11 } } },
-          tooltip: { callbacks: { label: (it) => `${it.dataset.label}: ${fmtMan(it.parsed.y ?? 0)}` } },
+          tooltip: {
+            callbacks: {
+              title: (items) => {
+                const x = items[0]?.parsed.x ?? 0;
+                const m = Math.round(x * 12);
+                if (m === 0) return fmtYearWithAge(0, state.currentAge, false);
+                const yr = Math.floor((m - 1) / 12) + 1;
+                return fmtYearWithAge(yr, state.currentAge, false);
+              },
+              label: (it) => `${it.dataset.label}: ${fmtMan(it.parsed.y ?? 0)}`,
+            },
+          },
         },
       },
     };
-  }, [lastSim, viewMode, darkMode, compact]);
+  }, [lastSim, viewMode, darkMode, compact, state.currentAge]);
 
   if (!config) return null;
   return (

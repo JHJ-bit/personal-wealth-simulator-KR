@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Download,
   Link2,
   Moon,
   Pin,
   PinOff,
   RotateCcw,
+  SlidersHorizontal,
   Smartphone,
   Sun,
   Target,
+  Undo2,
   Upload,
 } from 'lucide-react';
 import { DistributionChart } from '../../components/charts/DistributionChart';
@@ -16,8 +20,10 @@ import { DividendChart } from '../../components/charts/DividendChart';
 import { FanChart } from '../../components/charts/FanChart';
 import { StackAssetChart } from '../../components/charts/StackAssetChart';
 import { Toast } from '../../components/common/Toast';
+import { UndoDeltaBar } from '../../components/common/UndoDeltaBar';
 import { AdvancedSettingsPanel } from '../../components/controls/AdvancedSettingsPanel';
 import { GoalSavingsForm } from '../../components/controls/GoalSavingsForm';
+import { InlineQuickTuner } from '../../components/controls/InlineQuickTuner';
 import { LifeEventsEditor } from '../../components/controls/LifeEventsEditor';
 import { PortfolioEditor } from '../../components/controls/PortfolioEditor';
 import { EventTimeline } from '../../components/results/EventTimeline';
@@ -46,10 +52,14 @@ import { fmtMan } from '../../utils/format';
 import { FloatingPopover, type FloatingOverlay } from './FloatingPopover';
 
 const TIER_KEYS: StrategyTier[] = ['simple', 'classic', 'focused', 'complex'];
+type LeftSectionFilter = 'all' | 'goal' | 'portfolio' | 'events';
 
 export function DesktopShell() {
   const {
     state,
+    compareIds,
+    canUndo,
+    undo,
     lastSim,
     viewMode,
     setViewMode,
@@ -74,6 +84,8 @@ export function DesktopShell() {
 
   const [sheet, setSheet] = useState<SheetId>('planner');
   const [subTab, setSubTab] = useState<SubTabId>('alloc');
+  const [leftSection, setLeftSection] = useState<LeftSectionFilter>('all');
+  const [showLabTuner, setShowLabTuner] = useState<boolean>(true);
   const [overlay, setOverlay] = useState<FloatingOverlay | null>(null);
   const pinnedRef = useRef<HTMLElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
@@ -260,6 +272,16 @@ export function DesktopShell() {
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <button
               type="button"
+              disabled={!canUndo}
+              onClick={undo}
+              title="직전 변경 되돌리기 (Ctrl+Z)"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              <span>되돌리기</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShellMode('mobile')}
               title="모바일 전용 화면으로 전환"
               className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 font-semibold text-blue-700 hover:bg-blue-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
@@ -401,23 +423,60 @@ export function DesktopShell() {
               </div>
             </div>
 
-            <div className="grid gap-5 lg:grid-cols-12">
-              {/* LEFT PANEL */}
-              <aside className="min-w-0 space-y-4 lg:col-span-5 xl:col-span-4">
-                <GoalSavingsForm />
-                <PortfolioEditor
-                  onOpenMetric={handleOpenMetric}
-                  onHoverMetric={handleHoverMetric}
-                  onLeaveMetric={scheduleHide}
-                  advancedSlot={
-                    <AdvancedSettingsPanel
-                      onOpenHelp={handleOpenHelp}
-                      onHoverHelp={handleHoverHelp}
-                      onLeaveHelp={scheduleHide}
-                    />
-                  }
-                />
-                <LifeEventsEditor />
+            <div className="grid items-start gap-5 lg:grid-cols-12">
+              {/* LEFT PANEL — Sticky independent scroll + quick section filter so right chart stays in view */}
+              <aside className="min-w-0 space-y-3.5 lg:sticky lg:top-[68px] lg:col-span-5 lg:max-h-[calc(100vh-84px)] lg:overflow-y-auto lg:pr-1 xl:col-span-4">
+                <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-bold dark:border-slate-800 dark:bg-slate-900">
+                  {(
+                    [
+                      ['all', '전체'],
+                      ['goal', '① 목표'],
+                      ['portfolio', '② 비중'],
+                      ['events', '③ 이벤트'],
+                    ] as Array<[LeftSectionFilter, string]>
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setLeftSection(id)}
+                      className={`rounded-lg py-1.5 transition ${
+                        leftSection === id
+                          ? 'bg-white text-blue-600 shadow-xs dark:bg-slate-800 dark:text-sky-400'
+                          : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {(leftSection === 'all' || leftSection === 'goal') && <GoalSavingsForm />}
+
+                {(leftSection === 'all' || leftSection === 'portfolio') && (
+                  <PortfolioEditor
+                    onOpenMetric={handleOpenMetric}
+                    onHoverMetric={handleHoverMetric}
+                    onLeaveMetric={scheduleHide}
+                    advancedSlot={
+                      <AdvancedSettingsPanel
+                        onOpenHelp={handleOpenHelp}
+                        onHoverHelp={handleHoverHelp}
+                        onLeaveHelp={scheduleHide}
+                      />
+                    }
+                  />
+                )}
+
+                {leftSection === 'events' && (
+                  <AdvancedSettingsPanel
+                    standaloneCard
+                    onOpenHelp={handleOpenHelp}
+                    onHoverHelp={handleHoverHelp}
+                    onLeaveHelp={scheduleHide}
+                  />
+                )}
+
+                {(leftSection === 'all' || leftSection === 'events') && <LifeEventsEditor />}
               </aside>
 
               {/* RIGHT PANEL */}
@@ -454,7 +513,7 @@ export function DesktopShell() {
                   </div>
                 )}
 
-                {/* Main Fan Chart Card */}
+                {/* Main Fan Chart Card + Inline Quick Tuner */}
                 <div className="min-w-0 space-y-3.5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -463,34 +522,51 @@ export function DesktopShell() {
                         10–90% 및 25–75% 확률 밴드 · 실선: 중앙값(50%) · 주황 점선: 대한민국 가구 평균 순자산(4.98억)
                       </p>
                     </div>
-                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => setViewMode('real')}
-                        className={`rounded-lg px-3 py-1.5 font-semibold transition ${
-                          viewMode === 'real'
-                            ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
-                            : 'text-slate-600 dark:text-slate-300'
+                        onClick={() => setShowLabTuner((v) => !v)}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+                          showLabTuner
+                            ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+                            : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                         }`}
                       >
-                        실질 (현재가치)
+                        <SlidersHorizontal className="h-3.5 w-3.5" />
+                        <span>인라인 튜너</span>
+                        {showLabTuner ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => setViewMode('nominal')}
-                        className={`rounded-lg px-3 py-1.5 font-semibold transition ${
-                          viewMode === 'nominal'
-                            ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
-                            : 'text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        명목 금액
-                      </button>
+
+                      <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('real')}
+                          className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                            viewMode === 'real'
+                              ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          실질 (현재가치)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setViewMode('nominal')}
+                          className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                            viewMode === 'nominal'
+                              ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-900 dark:text-sky-300'
+                              : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          명목 금액
+                        </button>
+                      </div>
                     </div>
                   </div>
 
                   <StressTestBar />
                   <FanChart />
+                  {showLabTuner && <InlineQuickTuner mode="lab" />}
                   <EventTimeline />
                 </div>
 
@@ -553,6 +629,7 @@ export function DesktopShell() {
         onMouseEnter={cancelHide}
         onMouseLeave={scheduleHide}
       />
+      <UndoDeltaBar raisedForDock={sheet === 'planner' && compareIds.length > 0} />
       <Toast />
     </div>
   );

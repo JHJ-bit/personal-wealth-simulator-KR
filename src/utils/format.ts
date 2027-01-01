@@ -43,3 +43,54 @@ export function heatCellBg(r: number, dark: boolean, maxScale = 0.45): string {
   const a = (0.07 + intensity * (dark ? 0.4 : 0.3)).toFixed(2);
   return `rgba(244,63,94,${a})`;
 }
+
+/** Format elapsed year offset with optional currentAge (e.g. "55세 (20년차)" or "20년차"). */
+export function fmtYearWithAge(
+  yearOffset: number,
+  currentAge?: number | null,
+  compact = false,
+): string {
+  const y = Math.max(0, Math.round(yearOffset));
+  const hasAge = typeof currentAge === 'number' && isFinite(currentAge) && currentAge > 0;
+  if (y === 0) {
+    if (!hasAge) return '시작';
+    return compact ? `${currentAge}세` : `시작 (${currentAge}세)`;
+  }
+  if (!hasAge) return `${y}년차`;
+  const age = Math.round(currentAge) + y;
+  return compact ? `${age}세(${y}년)` : `${age}세 (${y}년차)`;
+}
+
+/** Format chart X-axis year tick with optional currentAge (e.g. "45세(10년)" or "45세"). */
+export function fmtAxisYear(
+  yearVal: number,
+  currentAge?: number | null,
+  compact = false,
+): string {
+  const y = Math.round(yearVal);
+  const hasAge = typeof currentAge === 'number' && isFinite(currentAge) && currentAge > 0;
+  if (!hasAge) return `${y}년`;
+  const age = Math.round(currentAge) + y;
+  return compact ? `${age}세` : `${age}세(${y}년)`;
+}
+
+/** Format life event timing badge with optional currentAge (e.g. "42세(7년차)" or "38~44세(3~9년·매월)"). */
+export function fmtEventPeriodLabel(
+  ev: { mode: 'once' | 'annual' | 'monthly'; year: number; endYear: number },
+  maxY: number,
+  currentAge?: number | null,
+): string {
+  const y1 = Math.max(1, ev.year | 0);
+  const yEnd = ev.mode === 'once' ? y1 : Math.min(maxY, Math.max(y1, ev.endYear | 0));
+  const hasAge = typeof currentAge === 'number' && isFinite(currentAge) && currentAge > 0;
+  const baseAge = hasAge ? Math.round(currentAge!) : 0;
+
+  if (ev.mode === 'once') {
+    return hasAge ? `${baseAge + y1}세(${y1}년차)` : `${y1}년차`;
+  }
+  const period = ev.mode === 'annual' ? '매년' : '매월';
+  return hasAge
+    ? `${baseAge + y1}~${baseAge + yEnd}세(${y1}~${yEnd}년·${period})`
+    : `${y1}~${yEnd}년차(${period})`;
+}
+

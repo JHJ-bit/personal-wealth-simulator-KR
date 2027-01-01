@@ -53,17 +53,17 @@ personal-wealth-simulator-KR/
     │   ├── csv.ts              # 연간/월간 CSV 생성, PapaParse 커스텀 CSV 파싱
     │   └── persistence.ts      # PWS_STATE_V1, #s= 해시 인코딩/디코딩, sanitizeState
     ├── state/
-    │   ├── defaults.ts         # makeDefaultState
-    │   ├── SimulatorContext.tsx# 공용 상태, 2단계 자동 정밀 보정(1k→5k)·10k 검증, What-If, 테마/셸 전환
+    │   ├── defaults.ts         # makeDefaultState (currentAge 기본 35세 포함)
+    │   ├── SimulatorContext.tsx# 공용 상태, Undo/Δ 변화량, 비교함(최대 3개), 2단계 자동 정밀 보정(1k→5k)·10k 검증
     │   └── __tests__/          # 상태 호환성·CSV 파싱 테스트
     ├── components/
-    │   ├── common/             # CommaNumberInput, DecimalNumberInput, Toast, Help/Metric 콘텐츠
-    │   ├── charts/             # ChartCanvas, FanChart, StackAssetChart, DividendChart, DistributionChart, RawGrowthChart, StrategyFrontierChart
-    │   ├── controls/           # GoalSavingsForm, PortfolioEditor, AdvancedSettingsPanel, LifeEventsEditor
-    │   └── results/            # KpiCards, StressTestBar, EventTimeline, YearlyQuantileTable, WhatIfPanels, ExpectedReturnGuide, StrategyDetailContent, GoalStrategyFinder, RawDataSheet
+    │   ├── common/             # CommaNumberInput, DecimalNumberInput, QuickStepChips, CurrentAgeBar, UndoDeltaBar, Toast
+    │   ├── charts/             # ChartCanvas, FanChart, StackAssetChart, DividendChart, DistributionChart, RawGrowthChart, StrategyFrontierChart, StrategyCompareChart
+    │   ├── controls/           # GoalSavingsForm, PortfolioEditor, InlineQuickTuner, AdvancedSettingsPanel, LifeEventsEditor
+    │   └── results/            # KpiCards, StressTestBar, EventTimeline, YearlyQuantileTable, WhatIfPanels, ExpectedReturnGuide, StrategyDetailContent, StrategyCompareContent, GoalStrategyFinder, RawDataSheet
     └── shells/
-        ├── desktop/            # DesktopShell (① 목표·기대수익 진단 / ② 전략 실험실 / ③ 역사 데이터 + FloatingPopover)
-        └── mobile/             # MobileShell (5탭 BottomNav: 목표·진단 / 시뮬 결과 / 포트폴리오 / 이벤트·설정 / 데이터 + MiniKpiStrip + BottomSheet)
+        ├── desktop/            # DesktopShell (① 목표·기대수익 진단 / ② 전략 실험실 Sticky 워크벤치 / ③ 역사 데이터 + FloatingPopover)
+        └── mobile/             # MobileShell (5탭 BottomNav: 목표·진단 / 시뮬 결과 + 인라인 퀵튜너 / 포트폴리오 / 이벤트·설정 / 데이터 + MiniKpiStrip + BottomSheet)
 ```
 
 ## 3. 개발 및 검증 명령어

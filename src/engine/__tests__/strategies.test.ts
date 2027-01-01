@@ -5,7 +5,7 @@ import { makeDefaultState } from '../../state/defaults';
 import type { EngineMode, StrategyEvalResult } from '../../types/simulator';
 import { prepareSimModel } from '../model';
 import { executeMonteCarloSync } from '../monteCarlo';
-import { evaluateAllStrategiesAsync } from '../strategyEvaluator';
+import { evaluateAllStrategiesAsync, evaluateStrategyCurvesSync } from '../strategyEvaluator';
 
 describe('STRATEGY_PRESETS & evaluator', () => {
   it('defines 16 unique strategies whose weights sum strictly to 100%', () => {
@@ -129,4 +129,36 @@ describe('STRATEGY_PRESETS & evaluator', () => {
       }
     }
   });
+
+  it('generates yearly CRN curves matching executeMonteCarloSync at every year boundary', () => {
+    const db = buildHistoricalDB();
+    const state = makeDefaultState();
+    const picked = STRATEGY_PRESETS[2]; // Classic 60/40 or preset #3
+    const curves = evaluateStrategyCurvesSync(
+      [{ preset: picked, isCurrent: false }],
+      state,
+      db,
+      { engine: 'fat_tail', includeEvents: true, N: 120 },
+    );
+    expect(curves).toHaveLength(1);
+    const ref = executeMonteCarloSync(
+      prepareSimModel(
+        {
+          ...state,
+          topWeights: picked.topWeights.slice() as typeof state.topWeights,
+          usWeights: picked.usWeights.slice() as typeof state.usWeights,
+          rebal: picked.rebal,
+          engine: 'fat_tail',
+        },
+        db,
+        { N: 120 },
+      ),
+    );
+    for (let y = 0; y <= state.years; y++) {
+      const t = y * 12;
+      expect(curves[0].p50Nom[y]).toBeCloseTo(ref.pct.p50[t], 8);
+      expect(curves[0].p10Nom[y]).toBeCloseTo(ref.pct.p10[t], 8);
+    }
+  });
 });
+

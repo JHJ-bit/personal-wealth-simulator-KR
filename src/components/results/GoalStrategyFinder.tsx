@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  GitCompareArrows,
   HelpCircle,
   LayoutGrid,
+  Plus,
+  SlidersHorizontal,
   Sparkles,
   Table2,
   Target,
+  Undo2,
   X,
 } from 'lucide-react';
 import { TOP_GROUPS } from '../../data/assets';
@@ -13,6 +20,7 @@ import { PERSONAS } from '../../data/presets';
 import { STRATEGY_PRESETS, STRATEGY_TIER_META } from '../../data/strategies';
 import { solveRequiredReturn, summarizeTolerableRisk } from '../../engine/goalSolver';
 import { evaluateAllStrategiesAsync } from '../../engine/strategyEvaluator';
+import { BottomSheet } from '../../shells/mobile/BottomSheet';
 import { formatPrecisionBadge, useSimulator } from '../../state/SimulatorContext';
 import type {
   EngineMode,
@@ -21,20 +29,52 @@ import type {
   StrategyEvalResult,
   StrategyTier,
 } from '../../types/simulator';
-import { fmtMan, fmtPct } from '../../utils/format';
+import { fmtAxisMan, fmtMan, fmtPct } from '../../utils/format';
 import {
   StrategyFrontierChart,
   type FrontierYAxisMode,
 } from '../charts/StrategyFrontierChart';
 import { CommaNumberInput } from '../common/CommaNumberInput';
+import { CurrentAgeBar } from '../common/CurrentAgeBar';
 import { DecimalNumberInput } from '../common/DecimalNumberInput';
+import { QuickStepChips, type StepOption } from '../common/QuickStepChips';
+import { InlineQuickTuner } from '../controls/InlineQuickTuner';
 import { ExpectedReturnGuide } from './ExpectedReturnGuide';
+import { StrategyCompareContent } from './StrategyCompareContent';
 import { StrategyDetailContent } from './StrategyDetailContent';
 
 type TierFilter = 'all' | StrategyTier;
 type SortKey = 'prob' | 'vol' | 'return' | 'mdd' | 'tier';
 type ListMode = 'cards' | 'table';
 type MobilePlannerPane = 'guide' | 'compare';
+
+const TARGET_STEPS: readonly StepOption[] = [
+  { label: '-5억', delta: -50000 },
+  { label: '-1억', delta: -10000 },
+  { label: '+1억', delta: 10000 },
+  { label: '+5억', delta: 50000 },
+];
+
+const INIT_STEPS: readonly StepOption[] = [
+  { label: '-5천', delta: -5000 },
+  { label: '-1천', delta: -1000 },
+  { label: '+1천', delta: 1000 },
+  { label: '+5천', delta: 5000 },
+];
+
+const SAVE_STEPS: readonly StepOption[] = [
+  { label: '-50만', delta: -50 },
+  { label: '-10만', delta: -10 },
+  { label: '+10만', delta: 10 },
+  { label: '+50만', delta: 50 },
+];
+
+const YEAR_STEPS: readonly StepOption[] = [
+  { label: '-5년', delta: -5 },
+  { label: '-1년', delta: -1 },
+  { label: '+1년', delta: 1 },
+  { label: '+5년', delta: 5 },
+];
 
 const FEASIBILITY_META: Record<GoalFeasibility, { label: string; cls: string }> = {
   easy: {
@@ -96,6 +136,13 @@ export function GoalStrategyFinder({
   const {
     state,
     userExpectedReturn,
+    compareIds,
+    toggleCompareStrategy,
+    setCompareStrategies,
+    clearCompareStrategies,
+    canUndo,
+    undo,
+    lastDelta,
     activeDB,
     stressSet,
     viewMode,
@@ -113,6 +160,8 @@ export function GoalStrategyFinder({
   const [sortBy, setSortBy] = useState<SortKey>('prob');
   const [listMode, setListMode] = useState<ListMode>('cards');
   const [mobilePane, setMobilePane] = useState<MobilePlannerPane>('guide');
+  const [stickyTunerOpen, setStickyTunerOpen] = useState<boolean>(false);
+  const [compareOpen, setCompareOpen] = useState<boolean>(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [evals, setEvals] = useState<StrategyEvalResult[]>([]);
   const [evalTargetN, setEvalTargetN] = useState<number>(2000);
@@ -287,6 +336,14 @@ export function GoalStrategyFinder({
     });
   }, [evals, tierFilter, onlyAchievable, sortBy]);
 
+  const comparedItems = useMemo(
+    () =>
+      compareIds
+        .map((id) => evals.find((e) => e.preset.id === id))
+        .filter((x): x is StrategyEvalResult => Boolean(x)),
+    [compareIds, evals],
+  );
+
   const selectedEval = useMemo(
     () => (selectedId ? evals.find((e) => e.preset.id === selectedId) ?? null : null),
     [evals, selectedId],
@@ -300,11 +357,25 @@ export function GoalStrategyFinder({
     }
   };
 
+  const applyInPlace = (item: StrategyEvalResult) => {
+    if (item.isCurrentPortfolio) return;
+    applyStrategyPreset(item.preset, finderEngine);
+    setSelectedId(null);
+  };
+
   const applyAndGo = (item: StrategyEvalResult) => {
     if (item.isCurrentPortfolio) return;
     applyStrategyPreset(item.preset, finderEngine);
     setSelectedId(null);
+    setCompareOpen(false);
     onAppliedStrategy();
+  };
+
+  const autoCompareTop3 = () => {
+    const top3 = filteredStrategies.slice(0, 3).map((e) => e.preset.id);
+    if (!top3.length) return;
+    setCompareStrategies(top3);
+    setCompareOpen(true);
   };
 
   const scrollToSection = (id: string) => {
@@ -322,13 +393,16 @@ export function GoalStrategyFinder({
   };
 
   useEffect(() => {
-    if (compact || !selectedId) return;
+    if (compact || (!selectedId && !compareOpen)) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedId(null);
+      if (e.key === 'Escape') {
+        if (selectedId) setSelectedId(null);
+        else if (compareOpen) setCompareOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [compact, selectedId]);
+  }, [compact, selectedId, compareOpen]);
 
   const feasibility = FEASIBILITY_META[goalReq.feasibility];
   const boostedSaveAmt = state.monthlySave > 0 ? Math.round(state.monthlySave * 1.2) : 50;
@@ -339,13 +413,125 @@ export function GoalStrategyFinder({
   );
   const gainRatioPct = Math.max(0, 100 - principalRatioPct);
 
+  const hasAge =
+    typeof state.currentAge === 'number' && isFinite(state.currentAge) && state.currentAge > 0;
+  const endAgeText = hasAge ? `(${Math.round(state.currentAge!) + state.years}세)` : '';
+  const dReqPct = lastDelta ? lastDelta.dReqNom * 100 : 0;
+
   const showGuideZone = !compact || mobilePane === 'guide';
   const showCompareZone = !compact || mobilePane === 'compare';
 
   return (
-    <div className="space-y-4">
-      {/* 3-Step Flow Header */}
-      {compact ? (
+    <div className={`space-y-4 ${compareIds.length > 0 ? 'pb-16' : ''}`}>
+      {/* Sticky Context & Inline Quick-Edit Bar (Eliminates top<->bottom scroll ping-pong) */}
+      <div
+        className={`sticky z-20 space-y-2 rounded-2xl border border-blue-200/80 bg-white/95 p-2.5 sm:px-4 sm:py-2.5 shadow-sm backdrop-blur dark:border-sky-900/70 dark:bg-slate-900/95 ${
+          compact ? 'top-[53px]' : 'top-[58px]'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 tabular">
+            <span className="truncate font-semibold text-slate-700 dark:text-slate-200">
+              현 <b>{fmtAxisMan(state.initWealth)}</b> · 월 <b>{fmtAxisMan(state.monthlySave)}</b> ·{' '}
+              <b>
+                {state.years}년{endAgeText}
+              </b>{' '}
+              → 목표 <b className="text-emerald-600 dark:text-emerald-400">{fmtAxisMan(state.targetReal)}</b>
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-extrabold text-blue-700 dark:bg-sky-950 dark:text-sky-300">
+              <span>
+                필요{' '}
+                {goalReq.alreadyAchievable
+                  ? '0% 이하'
+                  : fmtPct(goalReq.reqNominalCagr, 1)}
+              </span>
+              {Math.abs(dReqPct) >= 0.1 && (
+                <span
+                  className={
+                    dReqPct <= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }
+                >
+                  ({dReqPct >= 0 ? '+' : ''}
+                  {dReqPct.toFixed(1)}%p)
+                </span>
+              )}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!compact && (
+              <div className="hidden xl:flex items-center gap-1 mr-1">
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('planner-step-1')}
+                  className="rounded-md px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  ① 목표진단
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('planner-step-2')}
+                  className="rounded-md px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  ② 기대수익
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollToSection('planner-step-3')}
+                  className="rounded-md px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  ③ 16전략
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setStickyTunerOpen((v) => !v)}
+              className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
+                stickyTunerOpen
+                  ? 'border-blue-600 bg-blue-600 text-white dark:border-sky-500 dark:bg-sky-500 dark:text-slate-950'
+                  : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300'
+              }`}
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              <span>빠른 조절</span>
+              {stickyTunerOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+
+            {canUndo && (
+              <button
+                type="button"
+                onClick={undo}
+                title="직전 설정으로 되돌리기 (Ctrl+Z)"
+                aria-label="직전 설정으로 되돌리기"
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Undo2 className="h-3 w-3" />
+                {!compact && <span>되돌리기</span>}
+              </button>
+            )}
+
+            {!compact && onGoToLab && (
+              <button
+                type="button"
+                onClick={onGoToLab}
+                className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-slate-200"
+              >
+                <span>실험실</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {stickyTunerOpen && <InlineQuickTuner mode="planner" compact={compact} />}
+      </div>
+
+      {/* Mobile 2-Pane Switcher */}
+      {compact && (
         <div className="grid grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-slate-100 p-1 text-xs font-bold shadow-xs dark:border-slate-800 dark:bg-slate-900">
           <button
             type="button"
@@ -367,47 +553,8 @@ export function GoalStrategyFinder({
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            16전략 비교
+            16전략 비교 {compareIds.length > 0 ? `(비교함 ${compareIds.length})` : ''}
           </button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <button
-              type="button"
-              onClick={() => scrollToSection('planner-step-1')}
-              className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 font-bold text-blue-700 hover:bg-blue-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300"
-            >
-              ① 목표·필요수익률
-            </button>
-            <span className="text-slate-300 dark:text-slate-600">→</span>
-            <button
-              type="button"
-              onClick={() => scrollToSection('planner-step-2')}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              ② 기대수익 실행 가이드
-            </button>
-            <span className="text-slate-300 dark:text-slate-600">→</span>
-            <button
-              type="button"
-              onClick={() => scrollToSection('planner-step-3')}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              ③ 16개 전략 비교
-            </button>
-          </div>
-
-          {onGoToLab && (
-            <button
-              type="button"
-              onClick={onGoToLab}
-              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
-            >
-              <span>전략 실험실로 이동</span>
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          )}
         </div>
       )}
 
@@ -429,7 +576,7 @@ export function GoalStrategyFinder({
                   </h2>
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  현자산·저축액·목표액·기간을 입력하면 필요한 연 수익률과 감내 변동성을 즉시 역산합니다.
+                  키보드 없이 ± 버튼만으로 빠르게 조절하고, 내 나이에 맞춰 목표 시점을 바로 확인하세요.
                 </p>
               </div>
 
@@ -471,7 +618,7 @@ export function GoalStrategyFinder({
               </div>
             </div>
 
-            {/* Quick Persona Chips */}
+            {/* Quick Persona Chips + Current Age Bar */}
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 text-xs">
               <span className="shrink-0 font-bold text-slate-500 dark:text-slate-400">빠른 예시:</span>
               {(Object.entries(PERSONAS) as Array<[PersonaKey, (typeof PERSONAS)[PersonaKey]]>).map(
@@ -488,93 +635,139 @@ export function GoalStrategyFinder({
               )}
             </div>
 
-            {/* Inline Goal & Savings Quick Controls */}
-            <div className={`grid gap-2.5 text-xs ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'}`}>
-              <label className="space-y-1">
-                <span className="font-medium text-slate-500 dark:text-slate-400">목표 순자산 (현재가치)</span>
-                <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
-                  <CommaNumberInput
-                    value={state.targetReal}
-                    ariaLabel="목표 순자산"
-                    onValueChange={(v) => updateState({ targetReal: v })}
-                    className="w-full bg-transparent text-right font-bold tabular outline-none"
-                  />
-                  <span className="ml-1 shrink-0 text-slate-400">만</span>
-                </div>
-                <span className="block text-[10px] font-medium text-emerald-600 dark:text-emerald-400 tabular">
-                  {fmtMan(state.targetReal)}
-                </span>
-              </label>
+            <CurrentAgeBar compact={compact} />
 
-              <label className="space-y-1">
-                <span className="font-medium text-slate-500 dark:text-slate-400">현재 보유자산</span>
-                <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
-                  <CommaNumberInput
-                    value={state.initWealth}
-                    ariaLabel="현재 보유자산"
-                    onValueChange={(v) => updateState({ initWealth: v })}
-                    className="w-full bg-transparent text-right font-bold tabular outline-none"
-                  />
-                  <span className="ml-1 shrink-0 text-slate-400">만</span>
-                </div>
-                <span className="block text-[10px] font-medium text-blue-600 dark:text-sky-400 tabular">
-                  {fmtMan(state.initWealth)}
-                </span>
-              </label>
+            {/* Inline Goal & Savings Quick Controls + Keyboard-Free Steppers */}
+            <div className={`grid gap-3 text-xs ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'}`}>
+              <div className="space-y-1.5">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-500 dark:text-slate-400">목표 순자산 (현재가치)</span>
+                  <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
+                    <CommaNumberInput
+                      value={state.targetReal}
+                      ariaLabel="목표 순자산"
+                      onValueChange={(v) => updateState({ targetReal: v })}
+                      className="w-full bg-transparent text-right font-bold tabular outline-none"
+                    />
+                    <span className="ml-1 shrink-0 text-slate-400">만</span>
+                  </div>
+                  <span className="block text-[10px] font-medium text-emerald-600 dark:text-emerald-400 tabular">
+                    {fmtMan(state.targetReal)}
+                  </span>
+                </label>
+                <QuickStepChips
+                  steps={TARGET_STEPS}
+                  currentValue={state.targetReal}
+                  min={0}
+                  max={999999999}
+                  compact={compact}
+                  onStep={(v) => updateState({ targetReal: v })}
+                />
+              </div>
 
-              <label className="space-y-1">
-                <span className="font-medium text-slate-500 dark:text-slate-400">월 저축액</span>
-                <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
-                  <CommaNumberInput
-                    value={state.monthlySave}
-                    ariaLabel="월 저축액"
-                    onValueChange={(v) => updateState({ monthlySave: v })}
-                    className="w-full bg-transparent text-right font-bold tabular outline-none"
-                  />
-                  <span className="ml-1 shrink-0 text-slate-400">만</span>
-                </div>
-                <span className="block text-[10px] font-medium text-blue-600 dark:text-sky-400 tabular">
-                  연 {fmtMan(state.monthlySave * 12)}
-                </span>
-              </label>
+              <div className="space-y-1.5">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-500 dark:text-slate-400">현재 보유자산</span>
+                  <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
+                    <CommaNumberInput
+                      value={state.initWealth}
+                      ariaLabel="현재 보유자산"
+                      onValueChange={(v) => updateState({ initWealth: v })}
+                      className="w-full bg-transparent text-right font-bold tabular outline-none"
+                    />
+                    <span className="ml-1 shrink-0 text-slate-400">만</span>
+                  </div>
+                  <span className="block text-[10px] font-medium text-blue-600 dark:text-sky-400 tabular">
+                    {fmtMan(state.initWealth)}
+                  </span>
+                </label>
+                <QuickStepChips
+                  steps={INIT_STEPS}
+                  currentValue={state.initWealth}
+                  min={0}
+                  max={999999999}
+                  compact={compact}
+                  onStep={(v) => updateState({ initWealth: v })}
+                />
+              </div>
 
-              <label className="space-y-1">
-                <span className="font-medium text-slate-500 dark:text-slate-400">투자 기간</span>
-                <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
-                  <DecimalNumberInput
-                    ariaLabel="투자 기간 (년)"
-                    value={state.years}
-                    min={3}
-                    max={50}
-                    integer
-                    onValueChange={(v) => updateState({ years: v })}
-                    className="w-full bg-transparent text-right font-bold tabular outline-none"
-                  />
-                  <span className="ml-1 shrink-0 text-slate-400">년</span>
-                </div>
-                <span className="block text-[10px] text-slate-500 dark:text-slate-400 tabular">
-                  총 {state.years * 12}개월 적립
-                </span>
-              </label>
+              <div className="space-y-1.5">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-500 dark:text-slate-400">월 저축액</span>
+                  <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
+                    <CommaNumberInput
+                      value={state.monthlySave}
+                      ariaLabel="월 저축액"
+                      onValueChange={(v) => updateState({ monthlySave: v })}
+                      className="w-full bg-transparent text-right font-bold tabular outline-none"
+                    />
+                    <span className="ml-1 shrink-0 text-slate-400">만</span>
+                  </div>
+                  <span className="block text-[10px] font-medium text-blue-600 dark:text-sky-400 tabular">
+                    연 {fmtMan(state.monthlySave * 12)}
+                  </span>
+                </label>
+                <QuickStepChips
+                  steps={SAVE_STEPS}
+                  currentValue={state.monthlySave}
+                  min={0}
+                  max={999999999}
+                  compact={compact}
+                  onStep={(v) => updateState({ monthlySave: v })}
+                />
+              </div>
 
-              <label className={`space-y-1 ${compact ? 'col-span-2' : ''}`}>
-                <span className="font-medium text-slate-500 dark:text-slate-400">연 저축 증가율</span>
-                <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
-                  <DecimalNumberInput
-                    ariaLabel="연 저축 증가율 (%)"
-                    value={+(state.saveGrowth * 100).toFixed(2)}
-                    min={-5}
-                    max={25}
-                    decimals={2}
-                    onValueChange={(v) => updateState({ saveGrowth: v / 100 })}
-                    className="w-full bg-transparent text-right font-bold tabular outline-none"
-                  />
-                  <span className="ml-1 shrink-0 text-slate-400">%</span>
-                </div>
-                <span className="block text-[10px] text-slate-500 dark:text-slate-400 tabular">
-                  물가 가정 {(state.inflation * 100).toFixed(1)}%
-                </span>
-              </label>
+              <div className="space-y-1.5">
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-500 dark:text-slate-400">투자 기간</span>
+                  <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
+                    <DecimalNumberInput
+                      ariaLabel="투자 기간 (년)"
+                      value={state.years}
+                      min={3}
+                      max={50}
+                      integer
+                      onValueChange={(v) => updateState({ years: v })}
+                      className="w-full bg-transparent text-right font-bold tabular outline-none"
+                    />
+                    <span className="ml-1 shrink-0 text-slate-400">년</span>
+                  </div>
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 tabular">
+                    {hasAge
+                      ? `${Math.round(state.currentAge!)}세 → ${Math.round(state.currentAge!) + state.years}세 달성`
+                      : `총 ${state.years * 12}개월 적립`}
+                  </span>
+                </label>
+                <QuickStepChips
+                  steps={YEAR_STEPS}
+                  currentValue={state.years}
+                  min={3}
+                  max={50}
+                  compact={compact}
+                  onStep={(v) => updateState({ years: v })}
+                />
+              </div>
+
+              <div className={`space-y-1.5 ${compact ? 'col-span-2' : ''}`}>
+                <label className="block space-y-1">
+                  <span className="font-medium text-slate-500 dark:text-slate-400">연 저축 증가율</span>
+                  <div className="flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800">
+                    <DecimalNumberInput
+                      ariaLabel="연 저축 증가율 (%)"
+                      value={+(state.saveGrowth * 100).toFixed(2)}
+                      min={-5}
+                      max={25}
+                      decimals={2}
+                      onValueChange={(v) => updateState({ saveGrowth: v / 100 })}
+                      className="w-full bg-transparent text-right font-bold tabular outline-none"
+                    />
+                    <span className="ml-1 shrink-0 text-slate-400">%</span>
+                  </div>
+                  <span className="block text-[10px] text-slate-500 dark:text-slate-400 tabular">
+                    물가 가정 {(state.inflation * 100).toFixed(1)}%
+                  </span>
+                </label>
+              </div>
             </div>
 
             {stressSet.size > 0 && (
@@ -596,10 +789,24 @@ export function GoalStrategyFinder({
                   {feasibility.label}
                 </span>
               </div>
-              <div className="mt-1.5 text-lg sm:text-xl font-extrabold tracking-tight text-blue-600 tabular dark:text-sky-400">
-                {goalReq.alreadyAchievable
-                  ? '0% 이하'
-                  : `명목 ${fmtPct(goalReq.reqNominalCagr, 1)}`}
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5 tabular">
+                <span className="text-lg sm:text-xl font-extrabold tracking-tight text-blue-600 dark:text-sky-400">
+                  {goalReq.alreadyAchievable
+                    ? '0% 이하'
+                    : `명목 ${fmtPct(goalReq.reqNominalCagr, 1)}`}
+                </span>
+                {Math.abs(dReqPct) >= 0.1 && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                      dReqPct <= 0
+                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                    }`}
+                  >
+                    {dReqPct >= 0 ? '+' : ''}
+                    {dReqPct.toFixed(1)}%p
+                  </span>
+                )}
               </div>
               <div className="mt-1 text-[11px] leading-snug text-slate-500 dark:text-slate-400 tabular">
                 {goalReq.alreadyAchievable
@@ -647,20 +854,29 @@ export function GoalStrategyFinder({
                   <div className="mt-1.5 truncate text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100">
                     {riskSummary.recommended.preset.name}
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="mt-1 flex items-center justify-between gap-1.5">
                     <span className={`text-[11px] font-bold tabular ${PROB_TEXT_COLOR(riskSummary.recommended.pTarget)}`}>
                       {riskSummary.recommended.mcReady && riskSummary.recommended.pTarget !== null
                         ? `달성 ${fmtPct(riskSummary.recommended.pTarget, 1)}`
                         : `σ ${fmtPct(riskSummary.recommended.expectedSigma, 1)}`}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => applyAndGo(riskSummary.recommended!)}
-                      className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-blue-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950"
-                    >
-                      실험
-                      <ArrowRight className="h-3 w-3" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => toggleCompareStrategy(riskSummary.recommended!.preset.id)}
+                        className="rounded-md border border-blue-200 bg-white px-1.5 py-1 text-[10px] font-bold text-blue-700 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-300"
+                      >
+                        {compareIds.includes(riskSummary.recommended.preset.id) ? '✓비교' : '+비교'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => applyAndGo(riskSummary.recommended!)}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-blue-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950"
+                      >
+                        실험
+                        <ArrowRight className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
                 </>
               ) : (
@@ -748,11 +964,20 @@ export function GoalStrategyFinder({
                   </span>
                 </div>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  공통난수(CRN) 공유 경로로 16개 전략을 공정 비교합니다. 점을 클릭하면 상세 구성과 강·약세 국면을 볼 수 있습니다.
+                  공통난수(CRN) 공유 경로로 16개 전략을 공정 비교합니다. 후보 전략을 최대 3개 담아 탭 이동 없이 나란히 대조해 보세요.
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={autoCompareTop3}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
+                >
+                  <GitCompareArrows className="h-3.5 w-3.5" />
+                  <span>상위 3개 바로 비교</span>
+                </button>
+
                 <button
                   type="button"
                   disabled={isEvaluating && evalTargetN === 5000}
@@ -834,6 +1059,7 @@ export function GoalStrategyFinder({
               evals={evals}
               reqNominalCagr={goalReq.reqNominalCagr}
               userExpectedReturn={userExpectedReturn}
+              compareIds={compareIds}
               yMode={yMode}
               selectedId={selectedId}
               onSelectStrategy={(id) => {
@@ -935,7 +1161,7 @@ export function GoalStrategyFinder({
               <>
                 {filteredStrategies.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-xs text-slate-400 dark:border-slate-800">
-                    조건에 맞는 전략이 없습니다. <b>50%+만 보기</b>를 해제하거나 목표·저축액을 완화해 보세요.
+                    조건에 맞는 전략이 없습니다. <b>50%+만 보기</b>를 해제하거나 상단 빠른 조절로 목표·저축액을 완화해 보세요.
                   </div>
                 ) : (
                   <div
@@ -948,13 +1174,18 @@ export function GoalStrategyFinder({
                       const p50 = isReal ? item.p50Real : item.p50Nom;
                       const probPct = item.mcReady && item.pTarget !== null ? item.pTarget * 100 : null;
                       const isRec = riskSummary.recommended?.preset.id === p.id;
+                      const cmpIdx = compareIds.indexOf(p.id);
+                      const isCompared = cmpIdx !== -1;
+
                       return (
                         <article
                           key={p.id}
                           className={`flex flex-col justify-between space-y-3 rounded-2xl border p-3.5 transition ${
-                            isRec
-                              ? 'border-blue-300 bg-blue-50/20 shadow-sm dark:border-sky-700 dark:bg-sky-950/15'
-                              : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
+                            isCompared
+                              ? 'border-emerald-400 bg-emerald-50/20 shadow-sm dark:border-emerald-700 dark:bg-emerald-950/15'
+                              : isRec
+                                ? 'border-blue-300 bg-blue-50/20 shadow-sm dark:border-sky-700 dark:bg-sky-950/15'
+                                : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
                           }`}
                         >
                           <div className="space-y-2.5">
@@ -968,6 +1199,11 @@ export function GoalStrategyFinder({
                                   {isRec && (
                                     <span className="rounded-md bg-blue-600 px-1.5 py-0.5 text-[10px] font-bold text-white dark:bg-sky-500 dark:text-slate-950">
                                       추천
+                                    </span>
+                                  )}
+                                  {isCompared && (
+                                    <span className="rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                      비교 {cmpIdx + 1}
                                     </span>
                                   )}
                                 </div>
@@ -1042,21 +1278,33 @@ export function GoalStrategyFinder({
                             </div>
                           </div>
 
-                          {/* Actions */}
-                          <div className="grid grid-cols-2 gap-2 pt-1">
+                          {/* 3 Ergonomic Actions: Compare in place / Detail / Go Lab */}
+                          <div className="grid grid-cols-3 gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => toggleCompareStrategy(p.id)}
+                              className={`inline-flex min-h-[38px] items-center justify-center gap-1 rounded-xl border text-xs font-bold transition ${
+                                isCompared
+                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                              }`}
+                            >
+                              {isCompared ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                              <span>{isCompared ? '비교중' : '비교'}</span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => openDetail(item)}
                               className="min-h-[38px] rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                             >
-                              상세 보기
+                              상세
                             </button>
                             <button
                               type="button"
                               onClick={() => applyAndGo(item)}
                               className="min-h-[38px] rounded-xl bg-blue-600 text-xs font-bold text-white hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
                             >
-                              실험실에서 테스트
+                              실험실
                             </button>
                           </div>
                         </article>
@@ -1094,13 +1342,16 @@ export function GoalStrategyFinder({
                       const p = item.preset;
                       const p50 = isReal ? item.p50Real : item.p50Nom;
                       const p10 = isReal ? item.p10Real : item.p10Nom;
+                      const isCompared = compareIds.includes(p.id);
                       return (
                         <tr
                           key={p.id}
                           className={`border-b border-slate-100 transition dark:border-slate-800 ${
                             item.isCurrentPortfolio
                               ? 'bg-amber-50/70 font-semibold dark:bg-amber-950/25'
-                              : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                              : isCompared
+                                ? 'bg-emerald-50/40 dark:bg-emerald-950/20'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                           }`}
                         >
                           <td
@@ -1149,13 +1400,26 @@ export function GoalStrategyFinder({
                             {item.isCurrentPortfolio ? (
                               <span className="text-[11px] text-slate-400">현재</span>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => applyAndGo(item)}
-                                className="rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950"
-                              >
-                                테스트
-                              </button>
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCompareStrategy(p.id)}
+                                  className={`rounded-md border px-2 py-1 text-[11px] font-bold ${
+                                    isCompared
+                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {isCompared ? '✓비교' : '+비교'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => applyAndGo(item)}
+                                  className="rounded-md bg-blue-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-blue-700 dark:bg-sky-500 dark:text-slate-950"
+                                >
+                                  실험실
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -1166,6 +1430,58 @@ export function GoalStrategyFinder({
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {/* Floating Strategy Compare Dock (Up to 3 shortlisted strategies) */}
+      {comparedItems.length > 0 && !compareOpen && (
+        <div
+          className={`fixed z-30 flex items-center justify-between gap-2 rounded-2xl border border-emerald-400/80 bg-white/95 px-3.5 py-2.5 text-xs shadow-xl backdrop-blur dark:border-emerald-700 dark:bg-slate-900/95 ${
+            compact
+              ? 'bottom-[68px] left-3 right-3'
+              : 'bottom-4 left-1/2 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2'
+          }`}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <span className="inline-flex shrink-0 items-center gap-1 font-extrabold text-emerald-700 dark:text-emerald-400">
+              <GitCompareArrows className="h-3.5 w-3.5" />
+              <span>비교함 ({comparedItems.length}/3)</span>
+            </span>
+            {comparedItems.map((it) => (
+              <span
+                key={it.preset.id}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <span>{it.preset.shortName}</span>
+                <button
+                  type="button"
+                  aria-label={`${it.preset.name} 비교함에서 제거`}
+                  onClick={() => toggleCompareStrategy(it.preset.id)}
+                  className="text-slate-400 hover:text-rose-500"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={clearCompareStrategies}
+              className="rounded-xl border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+            >
+              비우기
+            </button>
+            <button
+              type="button"
+              onClick={() => setCompareOpen(true)}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700"
+            >
+              <span>나란히 비교</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1195,10 +1511,83 @@ export function GoalStrategyFinder({
             <StrategyDetailContent
               item={selectedEval}
               engine={finderEngine}
+              isCompared={compareIds.includes(selectedEval.preset.id)}
+              onToggleCompare={() => toggleCompareStrategy(selectedEval.preset.id)}
+              onApplyStay={() => applyInPlace(selectedEval)}
               onApply={() => applyAndGo(selectedEval)}
             />
           </div>
         </div>
+      )}
+
+      {/* Desktop Side-by-Side 3-Strategy Compare Modal */}
+      {!compact && compareOpen && comparedItems.length > 0 && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="후보 전략 나란히 비교"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            aria-label="비교 모달 닫기"
+            onClick={() => setCompareOpen(false)}
+            className="fixed inset-0 bg-slate-950/55 backdrop-blur-[1px]"
+          />
+          <div className="relative z-10 w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              aria-label="닫기"
+              onClick={() => setCompareOpen(false)}
+              className="absolute top-4 right-4 inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <StrategyCompareContent
+              items={comparedItems}
+              currentEval={currentEval}
+              engine={finderEngine}
+              includeEvents={includeEvents}
+              onRemoveId={(id) => {
+                toggleCompareStrategy(id);
+                if (comparedItems.length <= 1) setCompareOpen(false);
+              }}
+              onClearAll={() => {
+                clearCompareStrategies();
+                setCompareOpen(false);
+              }}
+              onApplyInPlace={(it) => applyInPlace(it)}
+              onApplyAndGoLab={(it) => applyAndGo(it)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Side-by-Side Compare BottomSheet */}
+      {compact && (
+        <BottomSheet
+          open={compareOpen && comparedItems.length > 0}
+          title="후보 전략 나란히 비교"
+          onClose={() => setCompareOpen(false)}
+        >
+          <StrategyCompareContent
+            compact
+            items={comparedItems}
+            currentEval={currentEval}
+            engine={finderEngine}
+            includeEvents={includeEvents}
+            onRemoveId={(id) => {
+              toggleCompareStrategy(id);
+              if (comparedItems.length <= 1) setCompareOpen(false);
+            }}
+            onClearAll={() => {
+              clearCompareStrategies();
+              setCompareOpen(false);
+            }}
+            onApplyInPlace={(it) => applyInPlace(it)}
+            onApplyAndGoLab={(it) => applyAndGo(it)}
+          />
+        </BottomSheet>
       )}
     </div>
   );

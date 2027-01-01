@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ChartConfiguration, ChartDataset } from 'chart.js/auto';
 import { HOUSEHOLD_BENCHMARK_MAN } from '../../data/assets';
 import { useSimulator } from '../../state/SimulatorContext';
-import { fmtAxisMan, fmtMan } from '../../utils/format';
+import { fmtAxisMan, fmtAxisYear, fmtMan, fmtYearWithAge } from '../../utils/format';
 import { ChartCanvas, createPlotFramePlugin, getChartThemeColors } from './ChartCanvas';
 
 export function FanChart({ compact = false }: { compact?: boolean }) {
-  const { lastSim, lastBaseSim, pinnedSnap, viewMode, darkMode } = useSimulator();
+  const { state, lastSim, lastBaseSim, pinnedSnap, viewMode, darkMode } = useSimulator();
   const [isWide, setIsWide] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   );
@@ -24,6 +24,8 @@ export function FanChart({ compact = false }: { compact?: boolean }) {
     const T = R.T;
     const Y = M.Y;
     const isReal = viewMode === 'real';
+    const hasAge =
+      typeof state.currentAge === 'number' && isFinite(state.currentAge) && state.currentAge > 0;
     const tc = getChartThemeColors(darkMode);
     const primary = darkMode ? '#38bdf8' : '#2563eb';
     const bandFillOuter = darkMode ? 'rgba(56,189,248,0.12)' : 'rgba(37,99,235,0.10)';
@@ -79,6 +81,7 @@ export function FanChart({ compact = false }: { compact?: boolean }) {
     }
 
     const showRightAxis = !compact && isWide;
+    const xStep = Y > 30 ? 5 : Y > 15 ? (compact || hasAge ? 5 : 2) : compact || hasAge ? 2 : 1;
 
     return {
       type: 'line',
@@ -98,8 +101,8 @@ export function FanChart({ compact = false }: { compact?: boolean }) {
             ticks: {
               color: tc.text,
               font: { size: compact ? 10 : 11, weight: 600 },
-              stepSize: Y > 30 ? 5 : Y > 15 ? 2 : 1,
-              callback: (v) => `${v}년`,
+              stepSize: xStep,
+              callback: (v) => fmtAxisYear(Number(v), state.currentAge, compact),
             },
             grid: { color: tc.grid, tickColor: tc.border, tickLength: 6 },
           },
@@ -150,7 +153,10 @@ export function FanChart({ compact = false }: { compact?: boolean }) {
               title: (items) => {
                 const x = items[0]?.parsed.x ?? 0;
                 const m = Math.round(x * 12);
-                return m === 0 ? '시작 시점' : `${Math.floor((m - 1) / 12) + 1}년차 ${((m - 1) % 12) + 1}월`;
+                if (m === 0) return fmtYearWithAge(0, state.currentAge, false);
+                const yr = Math.floor((m - 1) / 12) + 1;
+                const mo = ((m - 1) % 12) + 1;
+                return `${fmtYearWithAge(yr, state.currentAge, false)} ${mo}월`;
               },
               label: (it) => `${it.dataset.label}: ${fmtMan(it.parsed.y ?? 0)}`,
             },
@@ -158,7 +164,7 @@ export function FanChart({ compact = false }: { compact?: boolean }) {
         },
       },
     };
-  }, [lastSim, lastBaseSim, pinnedSnap, viewMode, darkMode, compact, isWide]);
+  }, [lastSim, lastBaseSim, pinnedSnap, viewMode, darkMode, compact, isWide, state.currentAge]);
 
   if (!config) return null;
   return (

@@ -1,13 +1,15 @@
 import { useSimulator } from '../../state/SimulatorContext';
-import { fmtMan } from '../../utils/format';
+import { fmtMan, fmtYearWithAge } from '../../utils/format';
 
 export function YearlyQuantileTable() {
-  const { lastSim, viewMode } = useSimulator();
+  const { state, lastSim, viewMode } = useSimulator();
   if (!lastSim) return null;
   const R = lastSim;
   const M = R.M;
   const Y = M.Y;
   const isReal = viewMode === 'real';
+  const hasAge =
+    typeof state.currentAge === 'number' && isFinite(state.currentAge) && state.currentAge > 0;
 
   const rows: number[] = [];
   for (let y = 1; y <= Y; y++) {
@@ -20,7 +22,7 @@ export function YearlyQuantileTable() {
         <thead>
           <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
             <th className="sticky left-0 z-10 bg-slate-50 px-2.5 py-2 text-left whitespace-nowrap dark:bg-slate-800">
-              경과 연차
+              {hasAge ? '나이 (경과 연차)' : '경과 연차'}
             </th>
             <th className="px-2.5 py-2 text-right whitespace-nowrap">투입 원금(명목)</th>
             <th className="px-2.5 py-2 text-right whitespace-nowrap">하위 10%</th>
@@ -42,7 +44,7 @@ export function YearlyQuantileTable() {
                 className="border-b border-slate-100 hover:bg-slate-50/80 dark:border-slate-800 dark:hover:bg-slate-800/50"
               >
                 <td className="sticky left-0 z-10 bg-white px-2.5 py-1.5 font-semibold whitespace-nowrap dark:bg-slate-900">
-                  {y}년차
+                  {fmtYearWithAge(y, state.currentAge, false)}
                 </td>
                 <td className="px-2.5 py-1.5 text-right text-slate-500 whitespace-nowrap">
                   {fmtMan(R.cumPrinNom[t], false)}

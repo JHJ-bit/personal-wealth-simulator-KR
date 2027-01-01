@@ -15,6 +15,7 @@ export function makeDefaultAssetParams(): Record<AssetKey, AssetParam> {
 
 export function makeDefaultState(): SimState {
   return {
+    currentAge: 35,
     years: 20,
     initWealth: 40000,
     monthlySave: 275,

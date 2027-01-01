@@ -1,8 +1,8 @@
 import { useSimulator } from '../../state/SimulatorContext';
-import { fmtMan, fmtPct } from '../../utils/format';
+import { fmtAxisMan, fmtMan, fmtPct } from '../../utils/format';
 
 export function KpiCards({ compact = false }: { compact?: boolean }) {
-  const { lastSim, state, viewMode } = useSimulator();
+  const { lastSim, state, viewMode, lastDelta } = useSimulator();
 
   if (!lastSim) {
     return (
@@ -32,6 +32,13 @@ export function KpiCards({ compact = false }: { compact?: boolean }) {
   const prinNom = R.cumPrinNom[T];
   const monthly4Pct = Math.max(0, (p50 * 0.04) / 12);
 
+  const hasAge =
+    typeof state.currentAge === 'number' && isFinite(state.currentAge) && state.currentAge > 0;
+  const endAgeBadge = hasAge ? `${Math.round(state.currentAge!) + M.Y}세` : `${M.Y}년 후`;
+
+  const dMed = lastDelta ? (isReal ? lastDelta.dP50Real : lastDelta.dP50Nom) : 0;
+  const dProbPct = lastDelta ? lastDelta.dPTarget * 100 : 0;
+
   const divNote =
     (!M.divReinvest ? ` · 배당수령 ${fmtMan(R.medDivPaid * scaleEnd, false)}` : '') +
     (M.divTax ? ` · 배당세 -${fmtMan(R.medDivTax * scaleEnd, false)}` : '');
@@ -50,17 +57,31 @@ export function KpiCards({ compact = false }: { compact?: boolean }) {
     <div className={`grid gap-2.5 sm:gap-3 ${compact ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4'}`}>
       <div className={cardCls}>
         <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
-          <span className="truncate">예상 순자산 (중앙값)</span>
+          <span className="truncate">예상 순자산 ({endAgeBadge})</span>
           <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 dark:bg-sky-950 dark:text-sky-300">
-            {isReal ? '현재가치' : '명목금액'}
+            {isReal ? '현재가치' : '명목'}
           </span>
         </div>
-        <div
-          className={`mt-1.5 font-extrabold tracking-tight text-blue-600 tabular dark:text-sky-400 ${
-            compact ? 'text-base leading-tight' : 'text-xl'
-          }`}
-        >
-          {fmtMan(p50)}
+        <div className="mt-1.5 flex flex-wrap items-baseline gap-1.5 tabular">
+          <span
+            className={`font-extrabold tracking-tight text-blue-600 dark:text-sky-400 ${
+              compact ? 'text-base leading-tight' : 'text-xl'
+            }`}
+          >
+            {fmtMan(p50)}
+          </span>
+          {Math.abs(dMed) >= 5 && (
+            <span
+              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                dMed >= 0
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+              }`}
+            >
+              {dMed >= 0 ? '+' : ''}
+              {fmtAxisMan(dMed)}
+            </span>
+          )}
         </div>
         <div
           className={`mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular ${
@@ -83,8 +104,22 @@ export function KpiCards({ compact = false }: { compact?: boolean }) {
         >
           월 {fmtMan(monthly4Pct)}
         </div>
-        <div className="mt-1 text-[11px] leading-snug font-medium text-slate-600 dark:text-slate-300 tabular">
-          목표({fmtMan(state.targetReal, false)}) 달성 {fmtPct(R.pTarget, 1)}
+        <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] leading-snug font-medium text-slate-600 dark:text-slate-300 tabular">
+          <span>
+            목표({fmtAxisMan(state.targetReal)}) 달성 <b>{fmtPct(R.pTarget, 1)}</b>
+          </span>
+          {Math.abs(dProbPct) >= 0.1 && (
+            <span
+              className={`rounded px-1 py-0.5 text-[10px] font-bold ${
+                dProbPct >= 0
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+              }`}
+            >
+              {dProbPct >= 0 ? '+' : ''}
+              {dProbPct.toFixed(1)}%p
+            </span>
+          )}
         </div>
       </div>
 

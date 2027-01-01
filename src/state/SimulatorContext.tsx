@@ -1,14 +1,17 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { buildHistoricalDB, calcSeriesStats } from '../data/historicalDb';
 import { EVENT_TEMPLATES, PERSONAS, TOP_PRESETS, US_PRESETS } from '../data/presets';
+import { solveRequiredReturn } from '../engine/goalSolver';
 import { prepareSimModel } from '../engine/model';
 import {
   calcMaxCi95Pct,
   executeMonteCarloAsyncCancellable,
   executeMonteCarloSync,
 } from '../engine/monteCarlo';
+import { scaleTotalEquityWeight } from '../engine/rebalance';
 import { runWhatIfComparisons } from '../engine/whatIf';
 import type {
+  ChangeDeltaSummary,
   DivCompRow,
   DivViewMode,
   EngineMode,
@@ -20,6 +23,7 @@ import type {
   SavingsSensRow,
   SeriesStats,
   ShellMode,
+  SimKpiSnapshot,
   SimResult,
   SimState,
   StrategyPreset,
@@ -64,9 +68,74 @@ export function formatPrecisionBadge(n: number): string {
   return `±${calcMaxCi95Pct(n).toFixed(1)}%p`;
 }
 
+function cloneSimState(s: SimState): SimState {
+  const assetParams = {} as SimState['assetParams'];
+  for (const k of Object.keys(s.assetParams) as Array<keyof SimState['assetParams']>) {
+    assetParams[k] = { ...s.assetParams[k] };
+  }
+  return {
+    ...s,
+    topWeights: s.topWeights.slice() as SimState['topWeights'],
+    topLocks: s.topLocks.slice() as SimState['topLocks'],
+    usWeights: s.usWeights.slice() as SimState['usWeights'],
+    usLocks: s.usLocks.slice() as SimState['usLocks'],
+    assetParams,
+    events: s.events.map((e) => ({ ...e })),
+  };
+}
+
+function extractKpiSnapshot(s: SimState, sim: SimResult | null): SimKpiSnapshot | null {
+  if (!sim) return null;
+  const T = sim.T;
+  const inflEnd = sim.M.inflF[T] || 1;
+  const req = solveRequiredReturn(s, true);
+  return {
+    p50Real: sim.pct.p50[T] / inflEnd,
+    p50Nom: sim.pct.p50[T],
+    p10Real: sim.pct.p10[T] / inflEnd,
+    pTarget: sim.pTarget,
+    reqNom: req.reqNominalCagr,
+  };
+}
+
+const PATCH_LABELS: Partial<Record<keyof SimState, string>> = {
+  targetReal: '목표 순자산',
+  initWealth: '현재 보유자산',
+  monthlySave: '월 저축액',
+  years: '투자 기간',
+  saveGrowth: '저축 증가율',
+  currentAge: '현재 나이',
+  engine: '수익률 엔진',
+  inflation: '물가상승률',
+  rebal: '리밸런싱',
+  divReinvest: '배당 재투자',
+  divTax: '배당세',
+  taxRate: '세제혜택',
+};
+
+function inferPatchGesture(patch: Partial<SimState>): { key: string; label: string } {
+  const keys = Object.keys(patch) as Array<keyof SimState>;
+  if (keys.length === 1) {
+    const k = keys[0];
+    return { key: `patch:${k}`, label: PATCH_LABELS[k] ?? '설정 변경' };
+  }
+  return { key: `patch:${keys.sort().join(',')}`, label: '설정 변경' };
+}
+
+interface UndoEntry {
+  state: SimState;
+  kpi: SimKpiSnapshot | null;
+  label: string;
+}
+
 interface SimulatorContextValue {
   state: SimState;
   userExpectedReturn: number;
+  compareIds: string[];
+  canUndo: boolean;
+  undoCount: number;
+  lastUndoLabel: string | null;
+  lastDelta: ChangeDeltaSummary | null;
   builtinDB: HistoricalDB;
   builtinStats: Record<string, SeriesStats>;
   activeDB: HistoricalDB;
@@ -90,7 +159,13 @@ interface SimulatorContextValue {
   toast: string | null;
 
   setUserExpectedReturn: (val: number) => void;
-  updateState: (patch: Partial<SimState>, immediate?: boolean) => void;
+  toggleCompareStrategy: (id: string) => void;
+  setCompareStrategies: (ids: string[]) => void;
+  clearCompareStrategies: () => void;
+  undo: () => void;
+  dismissDelta: () => void;
+  updateState: (patch: Partial<SimState>, immediate?: boolean, labelOverride?: string) => void;
+  setTotalEquityPct: (pct: number) => void;
   updateAssetParam: (key: keyof SimState['assetParams'], field: 'muTotal' | 'sigma', val: number) => void;
   resetAssetParams: () => void;
   setWeightsGroup: (group: 'top' | 'us', nextWeights: number[]) => void;
@@ -145,6 +220,15 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [userExpectedReturn, setUserExpectedReturnState] = useState<number>(0.08);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [undoCount, setUndoCount] = useState<number>(0);
+  const [lastUndoLabel, setLastUndoLabel] = useState<string | null>(null);
+  const [baselineSnap, setBaselineSnap] = useState<{
+    kpi: SimKpiSnapshot;
+    label: string;
+    at: number;
+  } | null>(null);
+
   const [customDB, setCustomDB] = useState<HistoricalDB | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('real');
   const [divViewMode, setDivViewMode] = useState<DivViewMode>('annual');
@@ -171,8 +255,11 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
   const toastTimerRef = useRef<number | null>(null);
   const simTimerRef = useRef<number | null>(null);
   const refineTimerRef = useRef<number | null>(null);
+  const deltaTimerRef = useRef<number | null>(null);
   const simTokenRef = useRef(0);
   const compTokenRef = useRef(0);
+  const undoStackRef = useRef<UndoEntry[]>([]);
+  const lastGestureRef = useRef<{ key: string; ts: number } | null>(null);
   const stateRef = useRef(state);
   const dbRef = useRef<HistoricalDB>(customDB || builtinDB);
   const stressRef = useRef(stressSet);
@@ -194,6 +281,73 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  const toggleCompareStrategy = useCallback(
+    (id: string) => {
+      if (!id || id === '__current__') return;
+      setCompareIds((prev) => {
+        if (prev.includes(id)) return prev.filter((x) => x !== id);
+        if (prev.length >= 3) {
+          showToast('비교함에는 최대 3개 전략까지 담을 수 있습니다. (가장 먼저 담은 전략 교체)');
+          return [...prev.slice(1), id];
+        }
+        return [...prev, id];
+      });
+    },
+    [showToast],
+  );
+
+  const setCompareStrategies = useCallback((ids: string[]) => {
+    const unique = Array.from(new Set(ids.filter((id) => id && id !== '__current__'))).slice(0, 3);
+    setCompareIds(unique);
+  }, []);
+
+  const clearCompareStrategies = useCallback(() => {
+    setCompareIds([]);
+  }, []);
+
+  const dismissDelta = useCallback(() => {
+    if (deltaTimerRef.current) {
+      window.clearTimeout(deltaTimerRef.current);
+      deltaTimerRef.current = null;
+    }
+    setBaselineSnap(null);
+  }, []);
+
+  const armDeltaAutoHide = useCallback(() => {
+    if (deltaTimerRef.current) window.clearTimeout(deltaTimerRef.current);
+    deltaTimerRef.current = window.setTimeout(() => {
+      setBaselineSnap(null);
+    }, 14000);
+  }, []);
+
+  const recordUndoBeforeEdit = useCallback(
+    (gestureKey: string, label: string) => {
+      const now = Date.now();
+      const last = lastGestureRef.current;
+      if (last && last.key === gestureKey && now - last.ts < 1500 && undoStackRef.current.length > 0) {
+        lastGestureRef.current = { key: gestureKey, ts: now };
+        setBaselineSnap((prev) => (prev ? { ...prev, label, at: now } : prev));
+        armDeltaAutoHide();
+        return;
+      }
+
+      const snapState = cloneSimState(stateRef.current);
+      const snapKpi = extractKpiSnapshot(stateRef.current, lastSimRef.current);
+      undoStackRef.current.push({ state: snapState, kpi: snapKpi, label });
+      if (undoStackRef.current.length > 25) {
+        undoStackRef.current.shift();
+      }
+      lastGestureRef.current = { key: gestureKey, ts: now };
+      setUndoCount(undoStackRef.current.length);
+      setLastUndoLabel(label);
+      if (snapKpi) {
+        setBaselineSnap({ kpi: snapKpi, label, at: now });
+        armDeltaAutoHide();
+      }
+    },
+    [armDeltaAutoHide],
+  );
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -344,25 +498,96 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
       if (refineTimerRef.current) window.clearTimeout(refineTimerRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (deltaTimerRef.current) window.clearTimeout(deltaTimerRef.current);
       simTokenRef.current++;
       compTokenRef.current++;
     };
   }, [runProgressiveSim]);
 
+  const undo = useCallback(() => {
+    const entry = undoStackRef.current.pop();
+    if (!entry) return;
+    lastGestureRef.current = null;
+    setUndoCount(undoStackRef.current.length);
+    setLastUndoLabel(
+      undoStackRef.current.length > 0
+        ? undoStackRef.current[undoStackRef.current.length - 1].label
+        : null,
+    );
+    dismissDelta();
+    setState(entry.state);
+    stateRef.current = entry.state;
+    runProgressiveSim(entry.state, dbRef.current, stressRef.current);
+    showToast(`↩ "${entry.label}" 변경 전으로 되돌렸습니다.`);
+  }, [dismissDelta, runProgressiveSim, showToast]);
+
+  // Global Ctrl+Z / Cmd+Z undo shortcut when not typing in a text field
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        const el = document.activeElement;
+        const tag = el?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+          const type = (el as HTMLInputElement).type;
+          if (type !== 'range' && type !== 'checkbox') return;
+        }
+        if (undoStackRef.current.length > 0) {
+          e.preventDefault();
+          undo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [undo]);
+
   const updateState = useCallback(
-    (patch: Partial<SimState>, immediate = false) => {
+    (patch: Partial<SimState>, immediate = false, labelOverride?: string) => {
+      const { key, label } = inferPatchGesture(patch);
+      const onlyAgeChange =
+        Object.keys(patch).length === 1 && Object.prototype.hasOwnProperty.call(patch, 'currentAge');
+      if (!onlyAgeChange) {
+        recordUndoBeforeEdit(key, labelOverride ?? label);
+      }
       setState((prev) => {
         const next = { ...prev, ...patch };
         stateRef.current = next;
-        scheduleSim(next, immediate);
+        if (onlyAgeChange) {
+          saveStateToStorage(next);
+        } else {
+          scheduleSim(next, immediate);
+        }
         return next;
       });
     },
-    [scheduleSim],
+    [recordUndoBeforeEdit, scheduleSim],
+  );
+
+  const setTotalEquityPct = useCallback(
+    (pct: number) => {
+      recordUndoBeforeEdit('weights:totalEquity', '주식 비중 조절');
+      setState((prev) => {
+        const { weights, locksReleased } = scaleTotalEquityWeight(
+          prev.topWeights,
+          pct,
+          prev.topLocks,
+        );
+        const next: SimState = {
+          ...prev,
+          topWeights: weights,
+          topLocks: locksReleased ? [false, false, false, false, false] : prev.topLocks,
+        };
+        stateRef.current = next;
+        scheduleSim(next, false);
+        return next;
+      });
+    },
+    [recordUndoBeforeEdit, scheduleSim],
   );
 
   const updateAssetParam = useCallback(
     (key: keyof SimState['assetParams'], field: 'muTotal' | 'sigma', val: number) => {
+      recordUndoBeforeEdit(`asset:${key}:${field}`, `${key} 가정 수정`);
       setState((prev) => {
         const clamped =
           field === 'muTotal'
@@ -380,15 +605,19 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [scheduleSim],
+    [recordUndoBeforeEdit, scheduleSim],
   );
 
   const resetAssetParams = useCallback(() => {
-    updateState({ assetParams: makeDefaultAssetParams() }, false);
+    updateState({ assetParams: makeDefaultAssetParams() }, false, '기대수익 가정 초기화');
   }, [updateState]);
 
   const setWeightsGroup = useCallback(
     (group: 'top' | 'us', nextWeights: number[]) => {
+      recordUndoBeforeEdit(
+        `weights:${group}`,
+        group === 'top' ? '자산군 비중 조절' : '미국 ETF 비중 조절',
+      );
       setState((prev) => {
         const next: SimState =
           group === 'top'
@@ -399,7 +628,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [scheduleSim],
+    [recordUndoBeforeEdit, scheduleSim],
   );
 
   const toggleLock = useCallback((group: 'top' | 'us', idx: number) => {
@@ -407,11 +636,15 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       if (group === 'top') {
         const locks = prev.topLocks.slice() as SimState['topLocks'];
         locks[idx] = !locks[idx];
-        return { ...prev, topLocks: locks };
+        const next = { ...prev, topLocks: locks };
+        saveStateToStorage(next);
+        return next;
       }
       const locks = prev.usLocks.slice() as SimState['usLocks'];
       locks[idx] = !locks[idx];
-      return { ...prev, usLocks: locks };
+      const next = { ...prev, usLocks: locks };
+      saveStateToStorage(next);
+      return next;
     });
   }, []);
 
@@ -422,7 +655,14 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
   const applyTopPreset = useCallback(
     (key: TopPresetKey) => {
       const p = TOP_PRESETS[key];
-      updateState({ topWeights: p.w.slice() as SimState['topWeights'], topLocks: p.locks.slice() as SimState['topLocks'] }, false);
+      updateState(
+        {
+          topWeights: p.w.slice() as SimState['topWeights'],
+          topLocks: p.locks.slice() as SimState['topLocks'],
+        },
+        false,
+        `${p.label} 비중 프리셋`,
+      );
     },
     [updateState],
   );
@@ -430,7 +670,11 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
   const applyUsPreset = useCallback(
     (key: UsPresetKey) => {
       const p = US_PRESETS[key];
-      updateState({ usWeights: p.w.slice() as SimState['usWeights'], usLocks: [false, false, false, false] }, false);
+      updateState(
+        { usWeights: p.w.slice() as SimState['usWeights'], usLocks: [false, false, false, false] },
+        false,
+        `미국 ${p.label}`,
+      );
     },
     [updateState],
   );
@@ -438,8 +682,10 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
   const applyPersona = useCallback(
     (key: PersonaKey) => {
       const p = PERSONAS[key];
+      lastGestureRef.current = null;
       updateState(
         {
+          currentAge: stateRef.current.currentAge === null ? null : p.currentAge,
           years: p.years,
           initWealth: p.initWealth,
           monthlySave: p.monthlySave,
@@ -452,6 +698,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
           events: p.events.map((e) => ({ ...e })),
         },
         true,
+        `${p.label} 시나리오`,
       );
       showToast('시나리오 프리셋이 적용되었습니다.');
     },
@@ -460,6 +707,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
 
   const applyStrategyPreset = useCallback(
     (preset: StrategyPreset, engineOverride?: EngineMode) => {
+      lastGestureRef.current = null;
       updateState(
         {
           topWeights: preset.topWeights.slice() as SimState['topWeights'],
@@ -470,6 +718,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
           ...(engineOverride ? { engine: engineOverride } : {}),
         },
         true,
+        `${preset.shortName} 전략 적용`,
       );
       showToast(`"${preset.name}" 전략이 시뮬레이터에 적용되었습니다.`);
     },
@@ -478,18 +727,22 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
 
   const addEvent = useCallback(
     (tplKey: EventTemplateKey) => {
+      const tpl = EVENT_TEMPLATES[tplKey];
+      lastGestureRef.current = null;
+      recordUndoBeforeEdit(`event:add:${tplKey}`, `${tpl.name} 추가`);
       setState((prev) => {
-        const next = { ...prev, events: [...prev.events, { ...EVENT_TEMPLATES[tplKey] }] };
+        const next = { ...prev, events: [...prev.events, { ...tpl }] };
         stateRef.current = next;
         scheduleSim(next, false);
         return next;
       });
     },
-    [scheduleSim],
+    [recordUndoBeforeEdit, scheduleSim],
   );
 
   const updateEvent = useCallback(
     (idx: number, patch: Partial<LifeEvent>, immediate = false) => {
+      recordUndoBeforeEdit(`event:edit:${idx}`, '생애 이벤트 수정');
       setState((prev) => {
         const events = prev.events.slice();
         const cur = events[idx];
@@ -506,11 +759,13 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [scheduleSim],
+    [recordUndoBeforeEdit, scheduleSim],
   );
 
   const deleteEvent = useCallback(
     (idx: number) => {
+      lastGestureRef.current = null;
+      recordUndoBeforeEdit(`event:del:${idx}`, '생애 이벤트 삭제');
       setState((prev) => {
         const events = prev.events.slice();
         events.splice(idx, 1);
@@ -520,7 +775,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
     },
-    [scheduleSim],
+    [recordUndoBeforeEdit, scheduleSim],
   );
 
   const toggleStress = useCallback(
@@ -691,6 +946,8 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       try {
         const text = await file.text();
         const next = sanitizeState(JSON.parse(text));
+        lastGestureRef.current = null;
+        recordUndoBeforeEdit('import:json', 'JSON 불러오기');
         setState(next);
         stateRef.current = next;
         runProgressiveSim(next, dbRef.current, stressRef.current);
@@ -699,18 +956,22 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         showToast(`JSON 오류: ${(err as Error).message}`);
       }
     },
-    [runProgressiveSim, showToast],
+    [recordUndoBeforeEdit, runProgressiveSim, showToast],
   );
 
   const resetAll = useCallback(() => {
     const next = makeDefaultState();
     const emptyStress = new Set<StressKey>();
+    lastGestureRef.current = null;
+    recordUndoBeforeEdit('reset:all', '기본값 초기화');
     setState(next);
     stateRef.current = next;
     setUserExpectedReturnState(0.08);
+    setCompareIds([]);
     setStressSet(emptyStress);
     stressRef.current = emptyStress;
     setPinnedSnap(null);
+    dismissDelta();
     clearStateStorage();
     try {
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -722,8 +983,8 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       }
     }
     runProgressiveSim(next, dbRef.current, emptyStress);
-    showToast('기본 설정으로 초기화되었습니다.');
-  }, [runProgressiveSim, showToast]);
+    showToast('기본 설정으로 초기화되었습니다. (되돌리기 가능)');
+  }, [dismissDelta, recordUndoBeforeEdit, runProgressiveSim, showToast]);
 
   const downloadMonthlyCsv = useCallback(() => {
     const db = dbRef.current;
@@ -769,10 +1030,44 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     showToast('내장 역사적 데이터셋으로 복귀했습니다.');
   }, [builtinDB, runProgressiveSim, showToast]);
 
+  const lastDelta = useMemo<ChangeDeltaSummary | null>(() => {
+    if (!baselineSnap || !lastSim) return null;
+    const cur = extractKpiSnapshot(state, lastSim);
+    if (!cur) return null;
+    const dP50Real = cur.p50Real - baselineSnap.kpi.p50Real;
+    const dP50Nom = cur.p50Nom - baselineSnap.kpi.p50Nom;
+    const dP10Real = cur.p10Real - baselineSnap.kpi.p10Real;
+    const dPTarget = cur.pTarget - baselineSnap.kpi.pTarget;
+    const dReqNom = cur.reqNom - baselineSnap.kpi.reqNom;
+    if (
+      Math.abs(dP50Real) < 1 &&
+      Math.abs(dPTarget) < 0.0005 &&
+      Math.abs(dReqNom) < 0.0005
+    ) {
+      return null;
+    }
+    return {
+      label: baselineSnap.label,
+      dP50Real,
+      dP50Nom,
+      dP10Real,
+      dPTarget,
+      dReqNom,
+      at: baselineSnap.at,
+    };
+  }, [baselineSnap, lastSim, state]);
+
+  const canUndo = undoCount > 0;
+
   const value = useMemo<SimulatorContextValue>(
     () => ({
       state,
       userExpectedReturn,
+      compareIds,
+      canUndo,
+      undoCount,
+      lastUndoLabel,
+      lastDelta,
       builtinDB,
       builtinStats,
       activeDB,
@@ -795,7 +1090,13 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       progPct,
       toast,
       setUserExpectedReturn,
+      toggleCompareStrategy,
+      setCompareStrategies,
+      clearCompareStrategies,
+      undo,
+      dismissDelta,
       updateState,
+      setTotalEquityPct,
       updateAssetParam,
       resetAssetParams,
       setWeightsGroup,
@@ -831,6 +1132,11 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     [
       state,
       userExpectedReturn,
+      compareIds,
+      canUndo,
+      undoCount,
+      lastUndoLabel,
+      lastDelta,
       builtinDB,
       builtinStats,
       activeDB,
@@ -853,7 +1159,13 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       progPct,
       toast,
       setUserExpectedReturn,
+      toggleCompareStrategy,
+      setCompareStrategies,
+      clearCompareStrategies,
+      undo,
+      dismissDelta,
       updateState,
+      setTotalEquityPct,
       updateAssetParam,
       resetAssetParams,
       setWeightsGroup,

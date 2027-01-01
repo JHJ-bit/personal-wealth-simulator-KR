@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import type { ChartConfiguration } from 'chart.js/auto';
 import { TOP_GROUPS } from '../../data/assets';
 import { useSimulator } from '../../state/SimulatorContext';
-import { fmtAxisMan, fmtMan } from '../../utils/format';
+import { fmtAxisMan, fmtAxisYear, fmtMan, fmtYearWithAge } from '../../utils/format';
 import { ChartCanvas, createPlotFramePlugin, getChartThemeColors } from './ChartCanvas';
 
 export function DividendChart({ compact = false }: { compact?: boolean }) {
-  const { lastSim, viewMode, divViewMode, setDivViewMode, darkMode } = useSimulator();
+  const { state, lastSim, viewMode, divViewMode, setDivViewMode, darkMode } = useSimulator();
   const [isWide, setIsWide] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 640 : true,
   );
@@ -84,7 +84,12 @@ export function DividendChart({ compact = false }: { compact?: boolean }) {
             min: 0,
             max: Y,
             border: { display: true, color: tc.border, width: 1.25 },
-            ticks: { color: tc.text, font: { size: compact ? 10 : 11, weight: 600 }, stepSize: Y > 25 ? 5 : 2, callback: (v) => `${v}년` },
+            ticks: {
+              color: tc.text,
+              font: { size: compact ? 10 : 11, weight: 600 },
+              stepSize: Y > 15 ? 5 : 2,
+              callback: (v) => fmtAxisYear(Number(v), state.currentAge, compact),
+            },
             grid: { color: tc.grid, tickColor: tc.border, tickLength: 5 },
           },
           y: {
@@ -117,7 +122,8 @@ export function DividendChart({ compact = false }: { compact?: boolean }) {
             callbacks: {
               title: (items) => {
                 const yr = Math.round(items[0]?.parsed.x ?? 0);
-                return yr === 0 ? '시작 시점' : `${yr}년차 (${isCum ? '누적 배당' : '연간 배당'})`;
+                if (yr === 0) return fmtYearWithAge(0, state.currentAge, false);
+                return `${fmtYearWithAge(yr, state.currentAge, false)} (${isCum ? '누적 배당' : '연간 배당'})`;
               },
               label: (it) => {
                 const v = it.parsed.y ?? 0;
@@ -139,7 +145,7 @@ export function DividendChart({ compact = false }: { compact?: boolean }) {
 
     const subtitle = `${isReal ? '실질(현재가치)' : '명목 금액'} 기준 · ${M.divReinvest ? '재투자(복리)' : '현금 수령(미재투자)'} · ${M.divTax ? '15.4% 원천징수 후' : '세전'}`;
     return { Y, yr1Total, yrEndTotal, cumTotal, subtitle, config };
-  }, [lastSim, viewMode, divViewMode, darkMode, compact, isWide]);
+  }, [lastSim, viewMode, divViewMode, darkMode, compact, isWide, state.currentAge]);
 
   if (!computed) return null;
 

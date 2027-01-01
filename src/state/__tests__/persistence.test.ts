@@ -36,6 +36,14 @@ describe('persistence & URL hash compatibility', () => {
     expect(sanitized.topWeights).toEqual([75, 0, 5, 10, 10]);
     expect(sanitized.assetParams.SP500.muTotal).toBe(0.12);
     expect(sanitized.assetParams.NDX.muTotal).toBe(0.107);
+    expect(sanitized.currentAge).toBe(35);
+  });
+
+  it('preserves explicit currentAge: null and clamps numeric currentAge to [15, 90]', () => {
+    expect(sanitizeState({ currentAge: null }).currentAge).toBeNull();
+    expect(sanitizeState({ currentAge: 8 }).currentAge).toBe(15);
+    expect(sanitizeState({ currentAge: 42 }).currentAge).toBe(42);
+    expect(sanitizeState({ currentAge: 130 }).currentAge).toBe(90);
   });
 });
 

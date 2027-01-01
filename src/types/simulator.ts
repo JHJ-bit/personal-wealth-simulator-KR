@@ -90,6 +90,7 @@ export interface AssetParam {
 }
 
 export interface SimState {
+  currentAge?: number | null;
   years: number;
   initWealth: number;
   monthlySave: number;
@@ -382,3 +383,33 @@ export interface ExpectedReturnGuideResult {
   matchedSigmaMax: number;
   matchedWorstMdd: number;
 }
+
+export interface StrategyCurveSeries {
+  id: string;
+  name: string;
+  shortName: string;
+  isCurrent: boolean;
+  p50Real: Float64Array;
+  p10Real: Float64Array;
+  p50Nom: Float64Array;
+  p10Nom: Float64Array;
+}
+
+export interface SimKpiSnapshot {
+  p50Real: number;
+  p50Nom: number;
+  p10Real: number;
+  pTarget: number;
+  reqNom: number;
+}
+
+export interface ChangeDeltaSummary {
+  label: string;
+  dP50Real: number;
+  dP50Nom: number;
+  dP10Real: number;
+  dPTarget: number;
+  dReqNom: number;
+  at: number;
+}
+

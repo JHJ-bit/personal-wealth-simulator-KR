@@ -21,6 +21,7 @@ export interface UsPreset {
 
 export interface PersonaDef {
   label: string;
+  currentAge: number;
   years: number;
   initWealth: number;
   monthlySave: number;
@@ -58,6 +59,7 @@ export const EVENT_TEMPLATES: Record<EventTemplateKey, LifeEvent> = {
 export const PERSONAS: Record<PersonaKey, PersonaDef> = {
   starter: {
     label: '사회초년생 · 내집마련',
+    currentAge: 28,
     years: 20,
     initWealth: 3000,
     monthlySave: 220,
@@ -73,6 +75,7 @@ export const PERSONAS: Record<PersonaKey, PersonaDef> = {
   },
   fire: {
     label: 'FIRE 조기은퇴 도전',
+    currentAge: 32,
     years: 15,
     initWealth: 8000,
     monthlySave: 360,
@@ -84,6 +87,7 @@ export const PERSONAS: Record<PersonaKey, PersonaDef> = {
   },
   family: {
     label: '양육 · 30년 균형 노후',
+    currentAge: 36,
     years: 30,
     initWealth: 5000,
     monthlySave: 200,
@@ -99,6 +103,7 @@ export const PERSONAS: Record<PersonaKey, PersonaDef> = {
   },
   retire: {
     label: '목돈 안정·배당 운용',
+    currentAge: 52,
     years: 20,
     initWealth: 35000,
     monthlySave: 100,

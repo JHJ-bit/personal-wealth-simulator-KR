@@ -107,7 +107,15 @@ export function sanitizeState(raw: unknown): SimState {
     });
   }
 
+  const currentAge =
+    obj.currentAge === null
+      ? null
+      : typeof obj.currentAge === 'number' && isFinite(obj.currentAge)
+        ? Math.round(sanitizeNumber(obj.currentAge, 35, 15, 90))
+        : def.currentAge ?? 35;
+
   return {
+    currentAge,
     years: Math.round(sanitizeNumber(obj.years, def.years, 3, 50)),
     initWealth: sanitizeNumber(obj.initWealth, def.initWealth, 0, 999999999),
     monthlySave: sanitizeNumber(obj.monthlySave, def.monthlySave, 0, 999999999),

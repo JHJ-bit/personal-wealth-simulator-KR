@@ -1,8 +1,10 @@
 import { Trash2 } from 'lucide-react';
 import { useSimulator } from '../../state/SimulatorContext';
 import type { EventKind, EventMode, EventTemplateKey } from '../../types/simulator';
-import { fmtMan } from '../../utils/format';
+import { fmtEventPeriodLabel, fmtMan } from '../../utils/format';
 import { CommaNumberInput } from '../common/CommaNumberInput';
+import { DecimalNumberInput } from '../common/DecimalNumberInput';
+import { QuickStepChips, type StepOption } from '../common/QuickStepChips';
 
 const QUICK_BUTTONS: Array<{ key: EventTemplateKey; label: string; highlight?: boolean }> = [
   { key: 'wedding', label: '+ 결혼' },
@@ -10,6 +12,27 @@ const QUICK_BUTTONS: Array<{ key: EventTemplateKey; label: string; highlight?: b
   { key: 'child', label: '+ 양육(월별)' },
   { key: 'edu', label: '+ 교육(연도별)' },
   { key: 'inflow', label: '+ 목돈유입', highlight: true },
+];
+
+const ONCE_AMT_STEPS: readonly StepOption[] = [
+  { label: '-5천만', delta: -5000 },
+  { label: '-1천만', delta: -1000 },
+  { label: '+1천만', delta: 1000 },
+  { label: '+5천만', delta: 5000 },
+];
+
+const ANNUAL_AMT_STEPS: readonly StepOption[] = [
+  { label: '-500만', delta: -500 },
+  { label: '-100만', delta: -100 },
+  { label: '+100만', delta: 100 },
+  { label: '+500만', delta: 500 },
+];
+
+const MONTHLY_AMT_STEPS: readonly StepOption[] = [
+  { label: '-50만', delta: -50 },
+  { label: '-10만', delta: -10 },
+  { label: '+10만', delta: 10 },
+  { label: '+50만', delta: 50 },
 ];
 
 export function LifeEventsEditor({ compact = false }: { compact?: boolean }) {
@@ -56,6 +79,13 @@ export function LifeEventsEditor({ compact = false }: { compact?: boolean }) {
                   ? ev.amount * yearsCount
                   : ev.amount * 12 * yearsCount;
             const unitLbl = ev.mode === 'monthly' ? '만원/월' : ev.mode === 'annual' ? '만원/년' : '만원';
+            const agePeriodLabel = fmtEventPeriodLabel(ev, state.years, state.currentAge);
+            const amtSteps =
+              ev.mode === 'once'
+                ? ONCE_AMT_STEPS
+                : ev.mode === 'annual'
+                  ? ANNUAL_AMT_STEPS
+                  : MONTHLY_AMT_STEPS;
 
             return (
               <div
@@ -85,6 +115,9 @@ export function LifeEventsEditor({ compact = false }: { compact?: boolean }) {
                       onChange={(e) => updateEvent(i, { name: e.target.value })}
                       className="min-w-0 flex-1 border-b border-transparent bg-transparent font-bold outline-none focus:border-blue-500"
                     />
+                    <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 tabular dark:bg-sky-950/70 dark:text-sky-300">
+                      {agePeriodLabel}
+                    </span>
                     {compact && (
                       <button
                         type="button"
@@ -132,51 +165,66 @@ export function LifeEventsEditor({ compact = false }: { compact?: boolean }) {
                 </div>
 
                 <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-12">
-                  <div className="flex items-center gap-1 sm:col-span-6">
-                    <input
-                      type="number"
+                  <div className="flex flex-wrap items-center gap-1 sm:col-span-6">
+                    <button
+                      type="button"
+                      disabled={ev.year <= 1}
+                      onClick={() => updateEvent(i, { year: Math.max(1, ev.year - 1) })}
+                      className="min-h-[30px] rounded border border-slate-200 bg-white px-1.5 text-[11px] font-bold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    >
+                      -1년
+                    </button>
+                    <DecimalNumberInput
+                      ariaLabel="시작 연차"
+                      value={ev.year}
                       min={1}
                       max={50}
-                      value={ev.year}
-                      aria-label="시작 연차"
-                      onChange={(e) =>
-                        updateEvent(i, {
-                          year: Math.max(1, Math.min(50, parseInt(e.target.value, 10) || 1)),
-                        })
-                      }
-                      className="w-16 rounded-md border border-slate-300 bg-white px-1.5 py-1.5 text-right font-bold tabular dark:border-slate-700 dark:bg-slate-900"
+                      integer
+                      onValueChange={(v) => updateEvent(i, { year: v })}
+                      className="w-12 rounded-md border border-slate-300 bg-white px-1.5 py-1.5 text-right font-bold tabular dark:border-slate-700 dark:bg-slate-900"
                     />
+                    <button
+                      type="button"
+                      disabled={ev.year >= 50}
+                      onClick={() => updateEvent(i, { year: Math.min(50, ev.year + 1) })}
+                      className="min-h-[30px] rounded border border-blue-200 bg-blue-50/70 px-1.5 text-[11px] font-bold text-blue-700 disabled:opacity-40 dark:border-sky-900 dark:bg-sky-950/50 dark:text-sky-300"
+                    >
+                      +1년
+                    </button>
                     <span className="text-slate-500">{isRange ? '~' : '년차'}</span>
                     {isRange && (
                       <>
-                        <input
-                          type="number"
+                        <DecimalNumberInput
+                          ariaLabel="종료 연차"
+                          value={ev.endYear}
                           min={ev.year}
                           max={50}
-                          value={ev.endYear}
-                          aria-label="종료 연차"
-                          onChange={(e) =>
-                            updateEvent(i, {
-                              endYear: Math.max(
-                                ev.year,
-                                Math.min(50, parseInt(e.target.value, 10) || ev.year),
-                              ),
-                            })
-                          }
-                          className="w-16 rounded-md border border-slate-300 bg-white px-1.5 py-1.5 text-right font-bold tabular dark:border-slate-700 dark:bg-slate-900"
+                          integer
+                          onValueChange={(v) => updateEvent(i, { endYear: Math.max(ev.year, v) })}
+                          className="w-12 rounded-md border border-slate-300 bg-white px-1.5 py-1.5 text-right font-bold tabular dark:border-slate-700 dark:bg-slate-900"
                         />
                         <span className="text-slate-500">년차</span>
                       </>
                     )}
                   </div>
-                  <div className="flex items-center rounded-md border border-slate-300 bg-white px-2 py-1.5 focus-within:border-blue-500 sm:col-span-6 dark:border-slate-700 dark:bg-slate-900">
-                    <CommaNumberInput
-                      value={ev.amount}
-                      ariaLabel={`${ev.name} 금액`}
-                      onValueChange={(v) => updateEvent(i, { amount: v })}
-                      className="w-full bg-transparent text-right font-bold tabular outline-none"
+                  <div className="space-y-1 sm:col-span-6">
+                    <div className="flex items-center rounded-md border border-slate-300 bg-white px-2 py-1.5 focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-900">
+                      <CommaNumberInput
+                        value={ev.amount}
+                        ariaLabel={`${ev.name} 금액`}
+                        onValueChange={(v) => updateEvent(i, { amount: v })}
+                        className="w-full bg-transparent text-right font-bold tabular outline-none"
+                      />
+                      <span className="ml-1 shrink-0 text-[11px] text-slate-500">{unitLbl}</span>
+                    </div>
+                    <QuickStepChips
+                      steps={amtSteps}
+                      currentValue={ev.amount}
+                      min={0}
+                      max={999999999}
+                      compact={compact}
+                      onStep={(v) => updateEvent(i, { amount: v })}
                     />
-                    <span className="ml-1 shrink-0 text-[11px] text-slate-500">{unitLbl}</span>
                   </div>
                 </div>
 
