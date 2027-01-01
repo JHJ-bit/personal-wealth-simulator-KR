@@ -21,17 +21,31 @@ import { GoalSavingsForm } from '../../components/controls/GoalSavingsForm';
 import { LifeEventsEditor } from '../../components/controls/LifeEventsEditor';
 import { PortfolioEditor } from '../../components/controls/PortfolioEditor';
 import { EventTimeline } from '../../components/results/EventTimeline';
-import { KpiCards } from '../../components/results/KpiCards';
 import { GoalStrategyFinder } from '../../components/results/GoalStrategyFinder';
+import { KpiCards } from '../../components/results/KpiCards';
 import { RawDataSheet } from '../../components/results/RawDataSheet';
 import { StressTestBar } from '../../components/results/StressTestBar';
 import { WhatIfPanels } from '../../components/results/WhatIfPanels';
 import { YearlyQuantileTable } from '../../components/results/YearlyQuantileTable';
 import { PERSONAS } from '../../data/presets';
-import { formatEngineLabel, useSimulator } from '../../state/SimulatorContext';
-import type { HelpKey, MetricId, PersonaKey, SheetId, SubTabId } from '../../types/simulator';
+import { STRATEGY_PRESETS, STRATEGY_TIER_META } from '../../data/strategies';
+import {
+  formatEngineLabel,
+  formatPrecisionBadge,
+  useSimulator,
+} from '../../state/SimulatorContext';
+import type {
+  HelpKey,
+  MetricId,
+  PersonaKey,
+  SheetId,
+  StrategyTier,
+  SubTabId,
+} from '../../types/simulator';
 import { fmtMan } from '../../utils/format';
 import { FloatingPopover, type FloatingOverlay } from './FloatingPopover';
+
+const TIER_KEYS: StrategyTier[] = ['simple', 'classic', 'focused', 'complex'];
 
 export function DesktopShell() {
   const {
@@ -46,7 +60,10 @@ export function DesktopShell() {
     pinCurrentStrategy,
     clearPin,
     applyPersona,
-    runPrecision5000,
+    applyStrategyPreset,
+    runPrecision,
+    isRefining,
+    refinePct,
     isRunning5k,
     progPct,
     copyShareUrl,
@@ -55,7 +72,7 @@ export function DesktopShell() {
     resetAll,
   } = useSimulator();
 
-  const [sheet, setSheet] = useState<SheetId>('sim');
+  const [sheet, setSheet] = useState<SheetId>('planner');
   const [subTab, setSubTab] = useState<SubTabId>('alloc');
   const [overlay, setOverlay] = useState<FloatingOverlay | null>(null);
   const pinnedRef = useRef<HTMLElement | null>(null);
@@ -139,7 +156,17 @@ export function DesktopShell() {
     };
   }, [cancelHide]);
 
-  const engineLabel = lastSim ? formatEngineLabel(state.engine, lastSim.N, false) : '계산 중…';
+  const engineLabel = lastSim
+    ? isRefining
+      ? `1,000→5,000회 보정 중 (${refinePct}%)`
+      : `${formatEngineLabel(state.engine, lastSim.N, false)} · ${formatPrecisionBadge(lastSim.N)}`
+    : '계산 중…';
+
+  const precisionBtnLabel = isRunning5k
+    ? '초정밀 계산 중…'
+    : lastSim && lastSim.N >= 5000
+      ? '10,000회 초정밀'
+      : '5,000회 즉시 실행';
 
   const isReal = viewMode === 'real';
   const T = lastSim?.T ?? 0;
@@ -163,12 +190,21 @@ export function DesktopShell() {
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <h1 className="truncate text-lg font-bold tracking-tight">Personal Wealth Simulation</h1>
-                <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:bg-sky-950 dark:text-sky-300 tabular">
-                  {engineLabel}
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tabular ${
+                    isRefining
+                      ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                      : 'bg-blue-50 text-blue-700 dark:bg-sky-950 dark:text-sky-300'
+                  }`}
+                >
+                  {isRefining && (
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
+                  )}
+                  <span>{engineLabel}</span>
                 </span>
               </div>
               <p className="hidden text-xs text-slate-500 dark:text-slate-400 md:block">
-                포트폴리오 자산배분 · 생애 현금흐름 · 스트레스 테스트 · 역사적 수익률 시뮬레이터
+                ① 목표·기대수익 진단 → ② 전략 실험실 · 스트레스 테스트 → ③ 역사 데이터
               </p>
             </div>
           </div>
@@ -182,28 +218,28 @@ export function DesktopShell() {
             <button
               type="button"
               role="tab"
-              aria-selected={sheet === 'sim'}
-              onClick={() => setSheet('sim')}
+              aria-selected={sheet === 'planner'}
+              onClick={() => setSheet('planner')}
               className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-                sheet === 'sim'
+                sheet === 'planner'
                   ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-900 dark:text-sky-400'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
               }`}
             >
-              시뮬레이션
+              ① 목표·기대수익 진단
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={sheet === 'finder'}
-              onClick={() => setSheet('finder')}
+              aria-selected={sheet === 'lab'}
+              onClick={() => setSheet('lab')}
               className={`rounded-lg px-3.5 py-1.5 text-sm font-semibold transition ${
-                sheet === 'finder'
+                sheet === 'lab'
                   ? 'bg-white text-blue-600 shadow-sm dark:bg-slate-900 dark:text-sky-400'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
               }`}
             >
-              목표 역산 · 전략 탐색
+              ② 전략 실험실
             </button>
             <button
               type="button"
@@ -216,7 +252,7 @@ export function DesktopShell() {
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
               }`}
             >
-              역사적 수익률 로데이터
+              ③ 역사 데이터
             </button>
           </nav>
 
@@ -282,9 +318,21 @@ export function DesktopShell() {
       </header>
 
       <main className="mx-auto max-w-[1440px] space-y-4 p-4 sm:p-5">
-        {sheet === 'sim' ? (
+        {sheet === 'planner' ? (
+          <GoalStrategyFinder
+            onAppliedStrategy={() => {
+              setSheet('lab');
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onGoToLab={() => {
+              setSheet('lab');
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onOpenEngineHelp={(el) => handleOpenHelp('engine', el)}
+          />
+        ) : sheet === 'lab' ? (
           <>
-            {/* Top Persona & Strategy Pin Bar */}
+            {/* Top Strategy Lab Toolbar: Personas + 16-Strategy Quick Loader + Pin + Precision */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 <span className="mr-1 font-bold text-slate-700 dark:text-slate-200">빠른 시나리오:</span>
@@ -302,13 +350,33 @@ export function DesktopShell() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  aria-label="16개 전략 빠른 불러오기"
+                  value=""
+                  onChange={(e) => {
+                    const picked = STRATEGY_PRESETS.find((p) => p.id === e.target.value);
+                    if (picked) applyStrategyPreset(picked);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  <option value="">16개 전략 불러오기…</option>
+                  {TIER_KEYS.map((tier) => (
+                    <optgroup key={tier} label={STRATEGY_TIER_META[tier].label}>
+                      {STRATEGY_PRESETS.filter((p) => p.tier === tier).map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={pinCurrentStrategy}
                   className="inline-flex items-center gap-1 rounded-lg border border-blue-300 bg-blue-50 px-3 py-1 font-semibold text-blue-700 hover:bg-blue-100 dark:border-sky-700 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-900/60"
                 >
                   <Pin className="h-3.5 w-3.5" />
-                  <span>현재 전략을 비교 기준선으로 고정</span>
+                  <span>비교 기준선 고정</span>
                 </button>
                 {pinnedSnap && (
                   <button
@@ -317,17 +385,18 @@ export function DesktopShell() {
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     <PinOff className="h-3.5 w-3.5" />
-                    <span>기준선 해제</span>
+                    <span>해제</span>
                   </button>
                 )}
                 <button
                   type="button"
                   disabled={isRunning5k}
-                  onClick={() => void runPrecision5000()}
+                  title="숫자를 변경하면 5,000회(±1.4%p)까지 자동 보정됩니다. 클릭하면 10,000회(±1.0%p) 초정밀 검증을 실행합니다."
+                  onClick={() => void runPrecision()}
                   className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 font-semibold text-white hover:bg-blue-700 disabled:opacity-60 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
                 >
                   <Target className="h-3.5 w-3.5" />
-                  <span>5,000회 정밀실행</span>
+                  <span>{precisionBtnLabel}</span>
                 </button>
               </div>
             </div>
@@ -356,7 +425,7 @@ export function DesktopShell() {
                 {isRunning5k && (
                   <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs dark:border-sky-900 dark:bg-sky-950/60">
                     <div className="flex items-center justify-between font-semibold text-blue-700 dark:text-sky-300">
-                      <span>정밀 시뮬레이션 계산 중…</span>
+                      <span>초정밀 시뮬레이션 계산 중…</span>
                       <span className="tabular">{progPct}%</span>
                     </div>
                     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-blue-200 dark:bg-sky-900">
@@ -452,7 +521,7 @@ export function DesktopShell() {
                     </div>
                     {lastSim && (
                       <span className="text-xs text-slate-400 tabular">
-                        {lastSim.N.toLocaleString()}회 × {lastSim.T}개월 · 물가{' '}
+                        {lastSim.N.toLocaleString()}회 ({formatPrecisionBadge(lastSim.N)}) × {lastSim.T}개월 · 물가{' '}
                         {(lastSim.M.inf * 100).toFixed(1)}% ·{' '}
                         {lastSim.M.divReinvest ? '배당재투자' : '배당미재투자'}(
                         {lastSim.M.divTax ? '세후15.4%' : '세전'}) · {lastSim.elapsedMs.toFixed(0)}ms
@@ -474,14 +543,6 @@ export function DesktopShell() {
               </section>
             </div>
           </>
-        ) : sheet === 'finder' ? (
-          <GoalStrategyFinder
-            onAppliedStrategy={() => {
-              setSheet('sim');
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-            }}
-            onOpenEngineHelp={(el) => handleOpenHelp('engine', el)}
-          />
         ) : (
           <RawDataSheet />
         )}

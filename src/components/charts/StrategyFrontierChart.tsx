@@ -10,6 +10,7 @@ export type FrontierYAxisMode = 'return' | 'prob';
 interface StrategyFrontierChartProps {
   evals: readonly StrategyEvalResult[];
   reqNominalCagr: number;
+  userExpectedReturn?: number;
   yMode: FrontierYAxisMode;
   selectedId: string | null;
   onSelectStrategy: (id: string) => void;
@@ -36,6 +37,7 @@ function createRefLinesPlugin(
       if (!chartArea || !yScale) return;
 
       ctx.save();
+      const placedBoxes: Array<{ top: number; bottom: number }> = [];
       for (const line of lines) {
         const yPx = yScale.getPixelForValue(line.yVal);
         if (yPx < chartArea.top - 2 || yPx > chartArea.bottom + 2) continue;
@@ -54,8 +56,27 @@ function createRefLinesPlugin(
         const padX = 6;
         const boxH = 18;
         const boxX = chartArea.right - textW - padX * 2 - 4;
-        const boxY = Math.max(chartArea.top + 2, yPx - boxH - 3);
-        ctx.fillStyle = dark ? 'rgba(15,23,42,0.88)' : 'rgba(255,255,255,0.92)';
+
+        let boxY = Math.max(chartArea.top + 2, yPx - boxH - 3);
+        const collides = (candidateTop: number) =>
+          placedBoxes.some(
+            (b) => candidateTop < b.bottom + 2 && candidateTop + boxH > b.top - 2,
+          );
+        if (collides(boxY)) {
+          const below = yPx + 4;
+          if (below + boxH <= chartArea.bottom - 2 && !collides(below)) {
+            boxY = below;
+          } else {
+            const shiftedUp = Math.max(
+              chartArea.top + 2,
+              Math.min(...placedBoxes.map((b) => b.top)) - boxH - 3,
+            );
+            boxY = shiftedUp;
+          }
+        }
+        placedBoxes.push({ top: boxY, bottom: boxY + boxH });
+
+        ctx.fillStyle = dark ? 'rgba(15,23,42,0.9)' : 'rgba(255,255,255,0.94)';
         ctx.fillRect(boxX, boxY, textW + padX * 2, boxH);
         ctx.fillStyle = line.color;
         ctx.textAlign = 'left';
@@ -70,6 +91,7 @@ function createRefLinesPlugin(
 export function StrategyFrontierChart({
   evals,
   reqNominalCagr,
+  userExpectedReturn,
   yMode,
   selectedId,
   onSelectStrategy,
@@ -96,16 +118,22 @@ export function StrategyFrontierChart({
 
     const yValues = [...presetPts, ...currentPts].map((p) => p.y);
     const reqPct = +(reqNominalCagr * 100).toFixed(2);
+    const expPct =
+      userExpectedReturn !== undefined ? +(userExpectedReturn * 100).toFixed(2) : null;
     const maxSigma = Math.max(25, ...[...presetPts, ...currentPts].map((p) => p.x)) + 2.5;
 
+    const refValsForRange =
+      yMode === 'return'
+        ? [reqPct, ...(expPct !== null ? [Math.min(expPct, 25)] : [])]
+        : [];
     const yMin =
       yMode === 'prob'
         ? 0
-        : Math.max(0, Math.floor(Math.min(...yValues, reqPct) - 1.5));
+        : Math.max(0, Math.floor(Math.min(...yValues, ...refValsForRange) - 1.5));
     const yMax =
       yMode === 'prob'
         ? 100
-        : Math.ceil(Math.max(...yValues, Math.min(reqPct, 25)) + 2);
+        : Math.ceil(Math.max(...yValues, ...refValsForRange.map((v) => Math.min(v, 25))) + 2);
 
     const refLines =
       yMode === 'return'
@@ -115,6 +143,15 @@ export function StrategyFrontierChart({
               label: `필요 연수익률 (명목 ${reqPct.toFixed(1)}%)`,
               color: darkMode ? '#fb923c' : '#ea580c',
             },
+            ...(expPct !== null
+              ? [
+                  {
+                    yVal: expPct,
+                    label: `내 기대수익률 (${expPct.toFixed(1)}%)`,
+                    color: darkMode ? '#38bdf8' : '#2563eb',
+                  },
+                ]
+              : []),
           ]
         : [
             {
@@ -238,7 +275,17 @@ export function StrategyFrontierChart({
         },
       },
     };
-  }, [evals, reqNominalCagr, yMode, selectedId, onSelectStrategy, compact, darkMode, viewMode]);
+  }, [
+    evals,
+    reqNominalCagr,
+    userExpectedReturn,
+    yMode,
+    selectedId,
+    onSelectStrategy,
+    compact,
+    darkMode,
+    viewMode,
+  ]);
 
   return (
     <div className={`relative w-full ${compact ? 'h-[270px]' : 'h-[340px]'}`}>

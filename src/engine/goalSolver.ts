@@ -1,4 +1,6 @@
 import type {
+  ExpectedReturnGuideResult,
+  ExpectedReturnReality,
   GoalFeasibility,
   GoalRequirementResult,
   SimState,
@@ -284,3 +286,161 @@ export function summarizeTolerableRisk(
     highConfidenceCount: 0,
   };
 }
+
+function classifyRealityTier(expectedNomReturn: number): ExpectedReturnReality {
+  if (expectedNomReturn <= 0.045) return 'conservative';
+  if (expectedNomReturn <= 0.095) return 'realistic';
+  if (expectedNomReturn <= 0.12) return 'aggressive';
+  return 'overoptimistic';
+}
+
+function solveReqMonthlySave(
+  state: SimState,
+  annualNomReturn: number,
+  includeEvents: boolean,
+): number {
+  const target = Math.max(0, state.targetReal);
+  if (
+    simulateDeterministicTerminalReal({ ...state, monthlySave: 0 }, annualNomReturn, includeEvents)
+      .terminalReal >= target
+  ) {
+    return 0;
+  }
+
+  let lo = 0;
+  let hi = Math.max(1000, state.monthlySave * 2);
+  while (
+    hi < 100000 &&
+    simulateDeterministicTerminalReal({ ...state, monthlySave: hi }, annualNomReturn, includeEvents)
+      .terminalReal < target
+  ) {
+    hi = Math.min(100000, hi * 2);
+  }
+  if (
+    simulateDeterministicTerminalReal({ ...state, monthlySave: hi }, annualNomReturn, includeEvents)
+      .terminalReal < target
+  ) {
+    return Math.ceil(hi);
+  }
+
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (
+      simulateDeterministicTerminalReal({ ...state, monthlySave: mid }, annualNomReturn, includeEvents)
+        .terminalReal >= target
+    ) {
+      hi = mid;
+    } else {
+      lo = mid;
+    }
+  }
+  return Math.ceil(hi);
+}
+
+function solveReqYears(
+  state: SimState,
+  annualNomReturn: number,
+  includeEvents: boolean,
+): { reqYears: number | null; applyYears: number | null; deltaYears: number | null } {
+  const target = Math.max(0, state.targetReal);
+  let prevTerm = 0;
+  for (let y = 3; y <= 50; y++) {
+    const termY = simulateDeterministicTerminalReal({ ...state, years: y }, annualNomReturn, includeEvents)
+      .terminalReal;
+    if (termY >= target) {
+      const reqYears =
+        y === 3
+          ? 3
+          : y - 1 + Math.max(0, Math.min(1, (target - prevTerm) / Math.max(1e-9, termY - prevTerm)));
+      const applyYears = Math.min(50, Math.max(3, Math.ceil(reqYears)));
+      return {
+        reqYears,
+        applyYears,
+        deltaYears: reqYears - state.years,
+      };
+    }
+    prevTerm = termY;
+  }
+  return { reqYears: null, applyYears: null, deltaYears: null };
+}
+
+export function analyzeExpectedReturnPlaybook(
+  state: SimState,
+  expectedNomReturn: number,
+  includeEvents: boolean,
+  evals: readonly StrategyEvalResult[],
+): ExpectedReturnGuideResult {
+  const r = Math.max(-0.1, Math.min(0.5, expectedNomReturn));
+  const projectedReal = simulateDeterministicTerminalReal(state, r, includeEvents).terminalReal;
+  const projectedNom = projectedReal * Math.pow(1 + state.inflation, state.years);
+  const expectedRealReturn = (1 + r) / (1 + state.inflation) - 1;
+  const gapReal = projectedReal - state.targetReal;
+  const achievementRatio = state.targetReal > 0 ? projectedReal / state.targetReal : 1;
+  const meetsTarget = gapReal >= -0.05;
+
+  const reqMonthlySave = solveReqMonthlySave(state, r, includeEvents);
+  const deltaMonthlySave = reqMonthlySave - state.monthlySave;
+  const { reqYears, applyYears, deltaYears } = solveReqYears(state, r, includeEvents);
+  const realisticTargetReal = Math.max(0, Math.round(projectedReal));
+  const realityTier = classifyRealityTier(r);
+
+  const presetsOnly = evals.filter((e) => !e.isCurrentPortfolio);
+  const maxPresetExpectedMu =
+    presetsOnly.length > 0 ? Math.max(...presetsOnly.map((e) => e.expectedMu)) : 0;
+  const noStrategyReachesReturn = presetsOnly.length > 0 && r > maxPresetExpectedMu + 0.005;
+
+  let matchedStrategies: StrategyEvalResult[] = [];
+  if (presetsOnly.length > 0) {
+    if (noStrategyReachesReturn) {
+      matchedStrategies = presetsOnly
+        .slice()
+        .sort((a, b) => b.expectedMu - a.expectedMu)
+        .slice(0, 3);
+    } else {
+      const eligible = presetsOnly.filter((e) => e.expectedMu >= r - 0.008);
+      if (eligible.length >= 3) {
+        matchedStrategies = eligible
+          .slice()
+          .sort(
+            (a, b) =>
+              Math.abs(a.expectedMu - r) * 2 +
+              a.expectedSigma * 0.35 -
+              (Math.abs(b.expectedMu - r) * 2 + b.expectedSigma * 0.35),
+          )
+          .slice(0, 3);
+      } else {
+        matchedStrategies = presetsOnly
+          .slice()
+          .sort((a, b) => Math.abs(a.expectedMu - r) - Math.abs(b.expectedMu - r))
+          .slice(0, 3);
+      }
+    }
+  }
+
+  const matchedSigmas = matchedStrategies.map((e) => e.expectedSigma);
+  const matchedMdds = matchedStrategies.map((e) => e.histMdd);
+
+  return {
+    expectedNomReturn: r,
+    expectedRealReturn,
+    projectedReal,
+    projectedNom,
+    gapReal,
+    achievementRatio,
+    meetsTarget,
+    reqMonthlySave,
+    deltaMonthlySave,
+    reqYears,
+    applyYears,
+    deltaYears,
+    realisticTargetReal,
+    realityTier,
+    noStrategyReachesReturn,
+    maxPresetExpectedMu,
+    matchedStrategies,
+    matchedSigmaMin: matchedSigmas.length ? Math.min(...matchedSigmas) : 0,
+    matchedSigmaMax: matchedSigmas.length ? Math.max(...matchedSigmas) : 0,
+    matchedWorstMdd: matchedMdds.length ? Math.min(...matchedMdds) : 0,
+  };
+}
+

@@ -20,10 +20,10 @@ export type EngineMode = 'parametric' | 'bootstrap' | 'fat_tail';
 export type RebalMode = 'contrib' | 'annual' | 'none';
 export type ViewMode = 'real' | 'nominal';
 export type DivViewMode = 'annual' | 'cum';
-export type SheetId = 'sim' | 'finder' | 'data';
+export type SheetId = 'planner' | 'lab' | 'data';
 export type SubTabId = 'alloc' | 'table' | 'dist';
 export type MobileSubTabId = 'alloc' | 'table' | 'dist' | 'whatif';
-export type MobileTabId = 'summary' | 'finder' | 'portfolio' | 'events' | 'data';
+export type MobileTabId = 'planner' | 'lab' | 'portfolio' | 'events' | 'data';
 export type RawViewId = 'annual' | 'monthly' | 'growth';
 export type StressKey = 'crash' | 'highInfl' | 'pause';
 export type ShellMode = 'auto' | 'desktop' | 'mobile';
@@ -339,6 +339,7 @@ export interface StrategyEvalResult {
   p50Nom: number | null;
   p90Nom: number | null;
   mcReady: boolean;
+  evalN?: number;
 }
 
 export interface TolerableRiskSummary {
@@ -353,3 +354,31 @@ export interface TolerableRiskSummary {
   highConfidenceCount: number;
 }
 
+export type ExpectedReturnReality =
+  | 'conservative'
+  | 'realistic'
+  | 'aggressive'
+  | 'overoptimistic';
+
+export interface ExpectedReturnGuideResult {
+  expectedNomReturn: number;
+  expectedRealReturn: number;
+  projectedReal: number;
+  projectedNom: number;
+  gapReal: number;
+  achievementRatio: number;
+  meetsTarget: boolean;
+  reqMonthlySave: number;
+  deltaMonthlySave: number;
+  reqYears: number | null; // null if > 50 years needed
+  applyYears: number | null; // integer 3..50 for 1-click apply
+  deltaYears: number | null;
+  realisticTargetReal: number;
+  realityTier: ExpectedReturnReality;
+  noStrategyReachesReturn: boolean;
+  maxPresetExpectedMu: number;
+  matchedStrategies: StrategyEvalResult[];
+  matchedSigmaMin: number;
+  matchedSigmaMax: number;
+  matchedWorstMdd: number;
+}

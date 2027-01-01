@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { buildHistoricalDB } from '../../data/historicalDb';
 import { STRATEGY_PRESETS } from '../../data/strategies';
 import { makeDefaultState } from '../../state/defaults';
-import type { StrategyEvalResult } from '../../types/simulator';
+import type { EngineMode, StrategyEvalResult } from '../../types/simulator';
+import { prepareSimModel } from '../model';
+import { executeMonteCarloSync } from '../monteCarlo';
 import { evaluateAllStrategiesAsync } from '../strategyEvaluator';
 
 describe('STRATEGY_PRESETS & evaluator', () => {
@@ -44,12 +46,13 @@ describe('STRATEGY_PRESETS & evaluator', () => {
       },
     );
 
-    expect(progressCalls).toBeGreaterThanOrEqual(17);
+    expect(progressCalls).toBeGreaterThanOrEqual(2);
     expect(finalResults).toHaveLength(17);
     expect(finalResults[0].isCurrentPortfolio).toBe(true);
 
     for (const r of finalResults) {
       expect(r.mcReady).toBe(true);
+      expect(r.evalN).toBe(100);
       expect(r.expectedSigma).toBeGreaterThan(0);
       expect(r.pTarget).not.toBeNull();
       expect(r.pTarget!).toBeGreaterThanOrEqual(0);
@@ -59,5 +62,71 @@ describe('STRATEGY_PRESETS & evaluator', () => {
     const ultraSafe = finalResults.find((r) => r.preset.id === 'cash_ultra_safe')!;
     const semiTurbo = finalResults.find((r) => r.preset.id === 'ai_semi_turbo')!;
     expect(ultraSafe.expectedSigma).toBeLessThan(semiTurbo.expectedSigma);
+  });
+
+  it('matches individual executeMonteCarloSync bit-for-bit across all 3 engines (CRN parity)', async () => {
+    const db = buildHistoricalDB();
+    const baseState = {
+      ...makeDefaultState(),
+      divReinvest: true,
+      divTax: true,
+      blockMonths: 3,
+    };
+    const samplePresets = [
+      STRATEGY_PRESETS[0],
+      STRATEGY_PRESETS.find((p) => p.rebal === 'annual') ?? STRATEGY_PRESETS[4],
+      STRATEGY_PRESETS.find((p) => p.rebal === 'none') ?? STRATEGY_PRESETS[1],
+    ];
+    const engines: EngineMode[] = ['parametric', 'bootstrap', 'fat_tail'];
+    const N = 120;
+
+    for (const engine of engines) {
+      let crnResults: StrategyEvalResult[] = [];
+      await evaluateAllStrategiesAsync(
+        samplePresets,
+        baseState,
+        db,
+        {
+          engine,
+          includeEvents: true,
+          N,
+          stressOpts: { crash: true, inflOverride: 0.04, pause: true },
+        },
+        {
+          isCancelled: () => false,
+          onProgress: () => {},
+          onComplete: (res) => {
+            crnResults = res;
+          },
+        },
+      );
+
+      for (const r of crnResults) {
+        const refState = {
+          ...baseState,
+          topWeights: r.preset.topWeights.slice() as typeof baseState.topWeights,
+          usWeights: r.preset.usWeights.slice() as typeof baseState.usWeights,
+          rebal: r.preset.rebal,
+          engine,
+        };
+        const ref = executeMonteCarloSync(
+          prepareSimModel(refState, db, {
+            N,
+            crash: true,
+            inflOverride: 0.04,
+            pause: true,
+          }),
+        );
+        const T = ref.T;
+        const inflEnd = ref.M.inflF[T];
+
+        expect(r.pTarget).toBe(ref.pTarget);
+        expect(r.pBench).toBe(ref.pBench);
+        expect(r.pShortfall).toBe(ref.pShortfall);
+        expect(r.p10Real).toBeCloseTo(ref.pct.p10[T] / inflEnd, 9);
+        expect(r.p50Real).toBeCloseTo(ref.pct.p50[T] / inflEnd, 9);
+        expect(r.p90Real).toBeCloseTo(ref.pct.p90[T] / inflEnd, 9);
+      }
+    }
   });
 });

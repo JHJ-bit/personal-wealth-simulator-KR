@@ -54,16 +54,16 @@ personal-wealth-simulator-KR/
     │   └── persistence.ts      # PWS_STATE_V1, #s= 해시 인코딩/디코딩, sanitizeState
     ├── state/
     │   ├── defaults.ts         # makeDefaultState
-    │   ├── SimulatorContext.tsx# 공용 상태, 디바운스/정밀 실행, What-If, 테마/셸 전환
+    │   ├── SimulatorContext.tsx# 공용 상태, 2단계 자동 정밀 보정(1k→5k)·10k 검증, What-If, 테마/셸 전환
     │   └── __tests__/          # 상태 호환성·CSV 파싱 테스트
     ├── components/
-    │   ├── common/             # CommaNumberInput, Toast, Help/Metric 콘텐츠
+    │   ├── common/             # CommaNumberInput, DecimalNumberInput, Toast, Help/Metric 콘텐츠
     │   ├── charts/             # ChartCanvas, FanChart, StackAssetChart, DividendChart, DistributionChart, RawGrowthChart, StrategyFrontierChart
     │   ├── controls/           # GoalSavingsForm, PortfolioEditor, AdvancedSettingsPanel, LifeEventsEditor
-    │   └── results/            # KpiCards, StressTestBar, EventTimeline, YearlyQuantileTable, WhatIfPanels, StrategyDetailContent, GoalStrategyFinder, RawDataSheet
+    │   └── results/            # KpiCards, StressTestBar, EventTimeline, YearlyQuantileTable, WhatIfPanels, ExpectedReturnGuide, StrategyDetailContent, GoalStrategyFinder, RawDataSheet
     └── shells/
-        ├── desktop/            # DesktopShell (2열 대시보드 + 목표 역산 탭 + FloatingPopover)
-        └── mobile/             # MobileShell (5탭 BottomNav + MiniKpiStrip + BottomSheet)
+        ├── desktop/            # DesktopShell (① 목표·기대수익 진단 / ② 전략 실험실 / ③ 역사 데이터 + FloatingPopover)
+        └── mobile/             # MobileShell (5탭 BottomNav: 목표·진단 / 시뮬 결과 / 포트폴리오 / 이벤트·설정 / 데이터 + MiniKpiStrip + BottomSheet)
 ```
 
 ## 3. 개발 및 검증 명령어
@@ -81,7 +81,7 @@ npm run preview      # 빌드 결과물 프리뷰 서버
 
 1. **금융·수치 재현성 (Deterministic Parity)**
    - `mulberry32`, `hashSeed`, `strHash`, `makeNormal` 및 모드 A(`parametric`)·모드 B(`bootstrap`)의 난수 호출 순서와 수식을 임의로 변경하지 마세요.
-   - 모드 C(`fat_tail`) 추가·수정 시에도 모드 A/B 기존 골든 패리티 테스트(`simulation.test.ts`)는 수정 없이 100% 통과해야 합니다.
+   - 모드 C(`fat_tail`) 추가·수정 및 공유 경로(CRN) 평가기(`strategyEvaluator.ts`) 변경 시에도 모드 A/B 기존 골든 패리티 테스트(`simulation.test.ts`)는 수정 없이 100% 통과해야 합니다.
    - 동일 `seed`·동일 설정에서는 항상 동일한 결과가 나와야 합니다.
    - 엔진 수식을 의도적으로 수정할 경우 반드시 `SPEC.md`를 먼저 갱신하고 테스트 기준값을 함께 업데이트하세요.
 2. **저장 상태 및 공유 URL 하위 호환성**
@@ -108,7 +108,7 @@ npm run preview      # 빌드 결과물 프리뷰 서버
   - 주요 터치 타겟 높이/너비 최소 `44px` 확보
   - 639px 이하 입력 요소(`input`, `select`, `textarea`) 글자 크기 `16px` 유지 (iOS 자동 줌 방지)
   - 페이지 전역 가로 스크롤 금지 (`scrollWidth <= innerWidth`), 넓은 표만 내부 `overflow-x-auto` + 첫 열 sticky 처리
-  - 편집 탭(`목표·포트`, `이벤트·설정`)에서는 상단 고정 `MiniKpiStrip`으로 실시간 결과 확인 가능하게 유지
+  - 편집 탭(`포트폴리오`, `이벤트·설정`)에서는 상단 고정 `MiniKpiStrip`으로 실시간 결과 확인 가능하게 유지
   - 자산 상세(`ⓘ 상세`)·도움말(`?`)·유틸리티 메뉴는 hover가 아닌 슬라이드업 `BottomSheet`으로 제공
 
 ## 6. 작업 워크플로우

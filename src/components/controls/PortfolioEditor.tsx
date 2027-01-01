@@ -136,7 +136,7 @@ export function PortfolioEditor({
                 if (isFinite(parsed)) handleWeightMove(group, idx, parsed);
               }}
               onBlur={() => clearSnap(group)}
-              className={`w-14 rounded-md border px-1.5 ${compact ? 'py-1.5' : 'py-0.5'} text-right font-bold tabular outline-none ${
+              className={`rounded-md border px-1.5 ${compact ? 'w-[68px] py-1.5' : 'w-16 py-0.5'} text-right font-bold tabular outline-none ${
                 disabled
                   ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-700 dark:bg-slate-800'
                   : 'border-slate-300 bg-white focus:border-blue-500 focus:ring-1 focus:ring-blue-500 dark:border-slate-700 dark:bg-slate-900'

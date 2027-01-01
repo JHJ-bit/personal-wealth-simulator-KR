@@ -3,7 +3,7 @@ import { useSimulator } from '../../state/SimulatorContext';
 import { fmtMan, fmtPct } from '../../utils/format';
 
 export function MiniKpiStrip({ onJumpSummary }: { onJumpSummary: () => void }) {
-  const { lastSim, viewMode } = useSimulator();
+  const { lastSim, viewMode, isRefining } = useSimulator();
   if (!lastSim) return null;
   const T = lastSim.T;
   const scale = viewMode === 'real' ? 1 / lastSim.M.inflF[T] : 1;
@@ -18,8 +18,14 @@ export function MiniKpiStrip({ onJumpSummary }: { onJumpSummary: () => void }) {
     >
       <div className="grid min-w-0 flex-1 grid-cols-3 gap-2 tabular">
         <div className="min-w-0">
-          <div className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
-            중앙값 ({viewMode === 'real' ? '실질' : '명목'})
+          <div className="flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+            <span className="truncate">중앙값 ({viewMode === 'real' ? '실질' : '명목'})</span>
+            {isRefining && (
+              <span
+                className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-blue-600 dark:bg-sky-400"
+                title="5,000회 자동 보정 중"
+              />
+            )}
           </div>
           <div className="truncate text-xs font-extrabold text-blue-700 dark:text-sky-400">
             {fmtMan(p50, false)}
@@ -39,7 +45,7 @@ export function MiniKpiStrip({ onJumpSummary }: { onJumpSummary: () => void }) {
         </div>
       </div>
       <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-white px-2 py-1 text-[10px] font-bold text-blue-700 shadow-xs dark:bg-sky-950 dark:text-sky-300">
-        차트
+        결과
         <ArrowRight className="h-3 w-3" />
       </span>
     </button>

@@ -1,4 +1,4 @@
-import { ASSET_DEFS } from '../data/assets';
+import { ASSET_DEFS, HOUSEHOLD_BENCHMARK_MAN } from '../data/assets';
 import { calcSeriesStats, getPortfolioHistoricalSeries } from '../data/historicalDb';
 import type {
   EngineMode,
@@ -10,7 +10,9 @@ import type {
 } from '../types/simulator';
 import { calcPortfolioVolFromCorr, computeEmpiricalCorrelation } from './correlation';
 import { prepareSimModel } from './model';
-import { executeMonteCarloSync } from './monteCarlo';
+import { quantileOfSorted } from './monteCarlo';
+import { hashSeed, makeNormal, mulberry32 } from './prng';
+import { allocateBuy, withdrawPortfolio } from './rebalance';
 
 export function buildStrategyWeights8(
   topWeights: readonly [number, number, number, number, number],
@@ -91,6 +93,7 @@ export function computeStaticStrategyEval(
     p50Nom: null,
     p90Nom: null,
     mcReady: false,
+    evalN: 0,
   };
 }
 
@@ -109,6 +112,11 @@ export interface StrategyEvalCallbacks {
 
 const YIELD = () => new Promise<void>((r) => setTimeout(r, 0));
 
+/**
+ * Shared-path (Common Random Numbers) Monte Carlo evaluation across current portfolio + presets.
+ * Draws the 8-asset monthly return vector ONCE per path `s` and steps every strategy in lockstep,
+ * matching `simulateSinglePath` bit-for-bit for all 3 engines while running ~10x faster.
+ */
 export async function evaluateAllStrategiesAsync(
   presets: readonly StrategyPreset[],
   state: SimState,
@@ -123,18 +131,14 @@ export async function evaluateAllStrategiesAsync(
     ...presets.map((p) => ({ preset: p, isCurrent: false })),
   ];
 
-  const results = items.map((it) =>
+  const baseResults = items.map((it) =>
     computeStaticStrategyEval(it.preset, state, db, corr, it.isCurrent),
   );
-  const total = results.length;
-  cb.onProgress(0, total, results.slice());
+  const runN = Math.max(1, opts.N ?? 2000);
+  cb.onProgress(0, runN, baseResults.slice());
 
-  const runN = opts.N ?? 400;
-  for (let i = 0; i < total; i++) {
-    await YIELD();
-    if (cb.isCancelled()) return;
-
-    const p = items[i].preset;
+  const models = items.map((it) => {
+    const p = it.preset;
     const variantState: SimState = {
       ...state,
       topWeights: p.topWeights.slice() as SimState['topWeights'],
@@ -143,33 +147,218 @@ export async function evaluateAllStrategiesAsync(
       engine: opts.engine,
       events: opts.includeEvents ? state.events : [],
     };
-    const model = prepareSimModel(variantState, db, {
+    return prepareSimModel(variantState, db, {
       N: runN,
       crash: opts.stressOpts?.crash,
       inflOverride: opts.stressOpts?.inflOverride,
       pause: opts.stressOpts?.pause,
     });
-    const sim = executeMonteCarloSync(model);
-    const T = sim.T;
-    const inflEnd = sim.M.inflF[T];
+  });
 
-    results[i] = {
-      ...results[i],
-      pTarget: sim.pTarget,
-      pBench: sim.pBench,
-      pShortfall: sim.pShortfall,
-      p10Nom: sim.pct.p10[T],
-      p50Nom: sim.pct.p50[T],
-      p90Nom: sim.pct.p90[T],
-      p10Real: sim.pct.p10[T] / inflEnd,
-      p50Real: sim.pct.p50[T] / inflEnd,
-      p90Real: sim.pct.p90[T] / inflEnd,
-      mcReady: true,
-    };
+  const K = models.length;
+  const baseM = models[0];
+  const A = baseM.A;
+  const T = baseM.T;
+  const inflEnd = baseM.inflF[T];
+  const loanRateM = 0.045 / 12;
+  const sqR = Math.sqrt(baseM.rho);
+  const sqR1 = Math.sqrt(1 - baseM.rho);
 
-    cb.onProgress(i + 1, total, results.slice());
+  const finals = Array.from({ length: K }, () => new Float64Array(runN));
+  const shortCounts = new Int32Array(K);
+  const valsArr = Array.from({ length: K }, () => new Float64Array(A));
+  const debts = new Float64Array(K);
+  const hadShort = new Uint8Array(K);
+
+  const rawU = baseM.fatTail ? new Float64Array(A) : null;
+  const corrZ = baseM.fatTail ? new Float64Array(A) : null;
+  const rTotBuf = new Float64Array(A);
+  const defBuf = new Float64Array(A);
+  const idxBuf = new Int32Array(A);
+
+  const emitSnapshot = (done: number): StrategyEvalResult[] => {
+    const snap = new Array<StrategyEvalResult>(K);
+    for (let k = 0; k < K; k++) {
+      const fSub = finals[k].subarray(0, done);
+      let beatTarget = 0;
+      let beatBench = 0;
+      for (let s = 0; s < done; s++) {
+        const realNW = fSub[s] / inflEnd;
+        if (realNW >= baseM.targetReal) beatTarget++;
+        if (realNW >= HOUSEHOLD_BENCHMARK_MAN) beatBench++;
+      }
+      const sorted = Float64Array.from(fSub).sort();
+      const p10Nom = quantileOfSorted(sorted, 0.1);
+      const p50Nom = quantileOfSorted(sorted, 0.5);
+      const p90Nom = quantileOfSorted(sorted, 0.9);
+      snap[k] = {
+        ...baseResults[k],
+        pTarget: beatTarget / done,
+        pBench: beatBench / done,
+        pShortfall: shortCounts[k] / done,
+        p10Nom,
+        p50Nom,
+        p90Nom,
+        p10Real: p10Nom / inflEnd,
+        p50Real: p50Nom / inflEnd,
+        p90Real: p90Nom / inflEnd,
+        mcReady: true,
+        evalN: done,
+      };
+    }
+    return snap;
+  };
+
+  const chunk = Math.max(100, Math.round(48000 / T));
+  let nextMilestone = Math.min(500, runN);
+  let lastEmitted = 0;
+  let lastSnap: StrategyEvalResult[] | null = null;
+
+  for (let s = 0; s < runN; s++) {
+    const rng = mulberry32(hashSeed(baseM.seed, s));
+    const normal = makeNormal(rng);
+    let bootK = 0;
+    let bootLeft = 0;
+
+    for (let k = 0; k < K; k++) {
+      const W = models[k].W;
+      const v = valsArr[k];
+      for (let i = 0; i < A; i++) v[i] = baseM.initWealth * W[i];
+      debts[k] = 0;
+      hadShort[k] = 0;
+    }
+
+    for (let t = 1; t <= T; t++) {
+      // 1. Shared 8-asset monthly return draw (exact parity with simulateSinglePath)
+      let fEq = 0;
+      if (baseM.boot) {
+        const B = baseM.boot;
+        if (bootLeft <= 0) {
+          bootK = Math.floor(rng() * (B.n - B.block + 1));
+          bootLeft = B.block;
+        } else {
+          bootK++;
+        }
+        bootLeft--;
+      } else if (baseM.fatTail) {
+        const FT = baseM.fatTail;
+        const u = rawU!;
+        const cz = corrZ!;
+        for (let i = 0; i < A; i++) u[i] = normal();
+        let chiSq = 0;
+        for (let c = 0; c < FT.df; c++) {
+          const g = normal();
+          chiSq += g * g;
+        }
+        const tScale = Math.sqrt((FT.df - 2) / Math.max(1e-6, chiSq));
+        for (let i = 0; i < A; i++) {
+          let y = 0;
+          const rowOffset = i * A;
+          for (let j = 0; j <= i; j++) y += FT.L[rowOffset + j] * u[j];
+          const z = y * tScale;
+          cz[i] = z > 6 ? 6 : z < -6 ? -6 : z;
+        }
+      } else {
+        fEq = normal();
+      }
+
+      for (let i = 0; i < A; i++) {
+        let rTot: number;
+        if (baseM.boot) {
+          rTot = baseM.boot.mat[i][bootK];
+        } else if (baseM.fatTail) {
+          rTot = Math.exp(baseM.fatTail.muLog[i] + baseM.sgM[i] * corrZ![i]) - 1;
+        } else {
+          let z: number;
+          if (baseM.risky[i]) z = sqR * fEq + sqR1 * normal();
+          else if (baseM.bondB[i] !== 0) {
+            z = baseM.bondB[i] * fEq + Math.sqrt(1 - baseM.bondB[i] * baseM.bondB[i]) * normal();
+          } else {
+            z = normal();
+          }
+          rTot = baseM.capM[i] + baseM.divM[i] + baseM.sgM[i] * z;
+        }
+        if (baseM.doCrash && t <= 36 && baseM.risky[i]) rTot += baseM.crashShift;
+        if (rTot < -0.95) rTot = -0.95;
+        rTotBuf[i] = rTot;
+      }
+
+      const commonFlow = baseM.contrib[t] + baseM.netFlow[t];
+
+      // 2. Step all K strategies on the identical return vector
+      for (let k = 0; k < K; k++) {
+        const mk = models[k];
+        const v = valsArr[k];
+        const W = mk.W;
+        let divPool = 0;
+
+        for (let i = 0; i < A; i++) {
+          const dM = baseM.divM[i];
+          const rCap = dM > 0 ? Math.max(-0.95, rTotBuf[i] - dM) : rTotBuf[i];
+          const grossDiv = v[i] * dM;
+          v[i] *= 1 + rCap;
+
+          if (grossDiv > 0) {
+            const netDiv = baseM.divTax ? grossDiv * (1 - 0.154) : grossDiv;
+            if (baseM.divReinvest) {
+              if (mk.rebalMode === 'none') v[i] += netDiv;
+              else divPool += netDiv;
+            }
+          }
+        }
+
+        if (debts[k] > 0) debts[k] *= 1 + loanRateM;
+
+        let flow = commonFlow + divPool;
+        if (flow >= 0) {
+          if (debts[k] > 0) {
+            const pay = Math.min(debts[k], flow);
+            debts[k] -= pay;
+            flow -= pay;
+          }
+          if (flow > 0) {
+            if (mk.rebalMode === 'none') {
+              for (let i = 0; i < A; i++) v[i] += flow * W[i];
+            } else {
+              allocateBuy(v, W, flow, defBuf, idxBuf);
+            }
+          }
+        } else {
+          const short = withdrawPortfolio(v, -flow);
+          if (short > 1e-6) {
+            debts[k] += short;
+            hadShort[k] = 1;
+          }
+        }
+
+        if (mk.annualRebal && t % 12 === 0) {
+          let V = 0;
+          for (let i = 0; i < A; i++) V += v[i];
+          for (let i = 0; i < A; i++) v[i] = V * W[i];
+        }
+      }
+    }
+
+    for (let k = 0; k < K; k++) {
+      const v = valsArr[k];
+      finals[k][s] = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7] - debts[k];
+      if (hadShort[k]) shortCounts[k]++;
+    }
+
+    const done = s + 1;
+    const hitChunk = done % chunk === 0 || done === runN;
+    if (hitChunk) {
+      if (done >= nextMilestone || done === runN) {
+        lastSnap = emitSnapshot(done);
+        lastEmitted = done;
+        cb.onProgress(done, runN, lastSnap);
+        while (nextMilestone <= done) nextMilestone += 500;
+      }
+      await YIELD();
+      if (cb.isCancelled()) return;
+    }
   }
 
   if (cb.isCancelled()) return;
-  cb.onComplete(results.slice());
+  cb.onComplete(lastEmitted === runN && lastSnap ? lastSnap : emitSnapshot(runN));
 }

@@ -24,7 +24,7 @@ export async function runWhatIfComparisons(
   stressOpts: Pick<SimOptions, 'crash' | 'inflOverride' | 'pause'>,
   cb: WhatIfCallbacks,
 ): Promise<void> {
-  const baseN = Math.min(1000, baseSim.N);
+  const baseN = Math.min(2000, baseSim.N);
   const commonOpts: SimOptions = {
     N: baseN,
     crash: stressOpts.crash,

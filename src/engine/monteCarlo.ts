@@ -340,3 +340,37 @@ export async function executeMonteCarloAsync(
   }
   return summarizeBuffers(M, nwMat, finals, evtShortCounts, shortPaths, performance.now() - t0);
 }
+
+/** Worst-case binomial 95% confidence interval half-width in percentage points (p = 0.5). */
+export function calcMaxCi95Pct(n: number): number {
+  return +(1.96 * Math.sqrt(0.25 / Math.max(1, n)) * 100).toFixed(1);
+}
+
+/** Cancellable async chunked Monte Carlo runner for background auto-refinement & precision runs. */
+export async function executeMonteCarloAsyncCancellable(
+  M: SimModel,
+  onProgress?: (fraction: number) => void,
+  isCancelled?: () => boolean,
+): Promise<SimResult | null> {
+  const { N, T } = M;
+  const nwMat = Array.from({ length: T + 1 }, () => new Float64Array(N));
+  const finals = new Float64Array(N);
+  const evtShortCounts = new Int32Array(M.activeEvents.length);
+  let shortPaths = 0;
+  const chunk = Math.max(100, Math.round(90000 / T));
+  const t0 = performance.now();
+
+  for (let s = 0; s < N; s++) {
+    const r = simulateSinglePath(M, s, nwMat, finals, evtShortCounts, false);
+    if (r.hadShortfall) shortPaths++;
+    if ((s + 1) % chunk === 0 || s === N - 1) {
+      if (isCancelled?.()) return null;
+      if (onProgress) onProgress((s + 1) / N);
+      await new Promise<void>((res) => setTimeout(res, 0));
+      if (isCancelled?.()) return null;
+    }
+  }
+  if (isCancelled?.()) return null;
+  return summarizeBuffers(M, nwMat, finals, evtShortCounts, shortPaths, performance.now() - t0);
+}
+

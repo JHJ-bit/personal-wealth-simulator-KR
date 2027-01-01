@@ -2,7 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { buildHistoricalDB, calcSeriesStats } from '../data/historicalDb';
 import { EVENT_TEMPLATES, PERSONAS, TOP_PRESETS, US_PRESETS } from '../data/presets';
 import { prepareSimModel } from '../engine/model';
-import { executeMonteCarloAsync, executeMonteCarloSync } from '../engine/monteCarlo';
+import {
+  calcMaxCi95Pct,
+  executeMonteCarloAsyncCancellable,
+  executeMonteCarloSync,
+} from '../engine/monteCarlo';
 import { runWhatIfComparisons } from '../engine/whatIf';
 import type {
   DivCompRow,
@@ -56,8 +60,13 @@ export function formatEngineLabel(engine: EngineMode, n: number, compact = false
   return `${name} ${n.toLocaleString()}회`;
 }
 
+export function formatPrecisionBadge(n: number): string {
+  return `±${calcMaxCi95Pct(n).toFixed(1)}%p`;
+}
+
 interface SimulatorContextValue {
   state: SimState;
+  userExpectedReturn: number;
   builtinDB: HistoricalDB;
   builtinStats: Record<string, SeriesStats>;
   activeDB: HistoricalDB;
@@ -74,10 +83,13 @@ interface SimulatorContextValue {
   divCompRows: DivCompRow[] | null;
   sensStatus: string;
   divCompStatus: string;
+  isRefining: boolean;
+  refinePct: number;
   isRunning5k: boolean;
   progPct: number;
   toast: string | null;
 
+  setUserExpectedReturn: (val: number) => void;
   updateState: (patch: Partial<SimState>, immediate?: boolean) => void;
   updateAssetParam: (key: keyof SimState['assetParams'], field: 'muTotal' | 'sigma', val: number) => void;
   resetAssetParams: () => void;
@@ -95,6 +107,7 @@ interface SimulatorContextValue {
   clearStress: () => void;
   pinCurrentStrategy: () => void;
   clearPin: () => void;
+  runPrecision: (targetN?: number) => Promise<void>;
   runPrecision5000: () => Promise<void>;
   setViewMode: (mode: ViewMode) => void;
   setDivViewMode: (mode: DivViewMode) => void;
@@ -131,6 +144,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     return makeDefaultState();
   });
 
+  const [userExpectedReturn, setUserExpectedReturnState] = useState<number>(0.08);
   const [customDB, setCustomDB] = useState<HistoricalDB | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>('real');
   const [divViewMode, setDivViewMode] = useState<DivViewMode>('annual');
@@ -148,21 +162,32 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
   const [divCompRows, setDivCompRows] = useState<DivCompRow[] | null>(null);
   const [sensStatus, setSensStatus] = useState('');
   const [divCompStatus, setDivCompStatus] = useState('');
+  const [isRefining, setIsRefining] = useState(false);
+  const [refinePct, setRefinePct] = useState(0);
   const [isRunning5k, setIsRunning5k] = useState(false);
   const [progPct, setProgPct] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const toastTimerRef = useRef<number | null>(null);
   const simTimerRef = useRef<number | null>(null);
+  const refineTimerRef = useRef<number | null>(null);
+  const simTokenRef = useRef(0);
   const compTokenRef = useRef(0);
   const stateRef = useRef(state);
   const dbRef = useRef<HistoricalDB>(customDB || builtinDB);
   const stressRef = useRef(stressSet);
+  const lastSimRef = useRef<SimResult | null>(lastSim);
 
   stateRef.current = state;
   const activeDB = customDB || builtinDB;
   dbRef.current = activeDB;
   stressRef.current = stressSet;
+  lastSimRef.current = lastSim;
+
+  const setUserExpectedReturn = useCallback((val: number) => {
+    const clamped = Math.max(0, Math.min(0.25, Number.isFinite(val) ? val : 0.08));
+    setUserExpectedReturnState(clamped);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -205,13 +230,22 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
-  const runFastSimWith = useCallback(
+  const runProgressiveSim = useCallback(
     (s: SimState, db: HistoricalDB, stress: Set<StressKey>) => {
+      const token = ++simTokenRef.current;
+      compTokenRef.current++;
+      if (refineTimerRef.current) {
+        window.clearTimeout(refineTimerRef.current);
+        refineTimerRef.current = null;
+      }
+      setIsRunning5k(false);
+      setProgPct(0);
+
       const hasStress = stress.size > 0;
-      const baseRes = executeMonteCarloSync(prepareSimModel(s, db, { N: 1000 }));
-      let finalRes: SimResult;
+      const baseFast = executeMonteCarloSync(prepareSimModel(s, db, { N: 1000 }));
+      let fastFinal: SimResult;
       if (hasStress) {
-        const stressedRes = executeMonteCarloSync(
+        const stressedFast = executeMonteCarloSync(
           prepareSimModel(s, db, {
             N: 1000,
             crash: stress.has('crash'),
@@ -219,15 +253,72 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
             pause: stress.has('pause'),
           }),
         );
-        setLastBaseSim(baseRes);
-        finalRes = stressedRes;
+        setLastBaseSim(baseFast);
+        fastFinal = stressedFast;
       } else {
         setLastBaseSim(null);
-        finalRes = baseRes;
+        fastFinal = baseFast;
       }
-      setLastSim(finalRes);
+
+      setLastSim(fastFinal);
+      lastSimRef.current = fastFinal;
       saveStateToStorage(s);
-      triggerWhatIf(s, db, finalRes, stress);
+      setIsRefining(true);
+      setRefinePct(20);
+      setSensStatus('보정 대기…');
+      setDivCompStatus('보정 대기…');
+
+      refineTimerRef.current = window.setTimeout(() => {
+        if (token !== simTokenRef.current) return;
+        const isCancelled = () => token !== simTokenRef.current;
+
+        void (async () => {
+          let preciseFinal: SimResult | null = null;
+          if (hasStress) {
+            const basePrecise = await executeMonteCarloAsyncCancellable(
+              prepareSimModel(s, db, { N: 5000 }),
+              (f) => {
+                if (!isCancelled()) setRefinePct(Math.round(20 + f * 40));
+              },
+              isCancelled,
+            );
+            if (!basePrecise || isCancelled()) return;
+
+            const stressedPrecise = await executeMonteCarloAsyncCancellable(
+              prepareSimModel(s, db, {
+                N: 5000,
+                crash: stress.has('crash'),
+                inflOverride: stress.has('highInfl') ? 0.045 : null,
+                pause: stress.has('pause'),
+              }),
+              (f) => {
+                if (!isCancelled()) setRefinePct(Math.round(60 + f * 40));
+              },
+              isCancelled,
+            );
+            if (!stressedPrecise || isCancelled()) return;
+            setLastBaseSim(basePrecise);
+            preciseFinal = stressedPrecise;
+          } else {
+            preciseFinal = await executeMonteCarloAsyncCancellable(
+              prepareSimModel(s, db, { N: 5000 }),
+              (f) => {
+                if (!isCancelled()) setRefinePct(Math.round(20 + f * 80));
+              },
+              isCancelled,
+            );
+            if (!preciseFinal || isCancelled()) return;
+            setLastBaseSim(null);
+          }
+
+          if (isCancelled()) return;
+          setLastSim(preciseFinal);
+          lastSimRef.current = preciseFinal;
+          setIsRefining(false);
+          setRefinePct(100);
+          triggerWhatIf(s, db, preciseFinal, stress);
+        })();
+      }, 260);
     },
     [triggerWhatIf],
   );
@@ -236,25 +327,27 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     (s: SimState, immediate = false) => {
       if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
       if (immediate) {
-        runFastSimWith(s, dbRef.current, stressRef.current);
+        runProgressiveSim(s, dbRef.current, stressRef.current);
       } else {
         simTimerRef.current = window.setTimeout(() => {
-          runFastSimWith(stateRef.current, dbRef.current, stressRef.current);
+          runProgressiveSim(stateRef.current, dbRef.current, stressRef.current);
         }, 70);
       }
     },
-    [runFastSimWith],
+    [runProgressiveSim],
   );
 
   // Initial simulation run on mount
   useEffect(() => {
-    runFastSimWith(stateRef.current, dbRef.current, stressRef.current);
+    runProgressiveSim(stateRef.current, dbRef.current, stressRef.current);
     return () => {
       if (simTimerRef.current) window.clearTimeout(simTimerRef.current);
+      if (refineTimerRef.current) window.clearTimeout(refineTimerRef.current);
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      simTokenRef.current++;
       compTokenRef.current++;
     };
-  }, [runFastSimWith]);
+  }, [runProgressiveSim]);
 
   const updateState = useCallback(
     (patch: Partial<SimState>, immediate = false) => {
@@ -437,23 +530,23 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         if (next.has(key)) next.delete(key);
         else next.add(key);
         stressRef.current = next;
-        runFastSimWith(stateRef.current, dbRef.current, next);
+        runProgressiveSim(stateRef.current, dbRef.current, next);
         return next;
       });
     },
-    [runFastSimWith],
+    [runProgressiveSim],
   );
 
   const clearStress = useCallback(() => {
     const empty = new Set<StressKey>();
     setStressSet(empty);
     stressRef.current = empty;
-    runFastSimWith(stateRef.current, dbRef.current, empty);
-  }, [runFastSimWith]);
+    runProgressiveSim(stateRef.current, dbRef.current, empty);
+  }, [runProgressiveSim]);
 
   const pinCurrentStrategy = useCallback(() => {
-    if (!lastSim) return;
-    const R = lastSim;
+    const R = lastSimRef.current;
+    if (!R) return;
     const T = R.T;
     const p50Nom = Float64Array.from(R.pct.p50);
     const p50Real = Float64Array.from({ length: T + 1 }, (_, t) => R.pct.p50[t] / R.M.inflF[t]);
@@ -467,52 +560,94 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     });
     saveStateToStorage(stateRef.current);
     showToast('현재 전략이 비교 기준선(녹색 점선)으로 고정되었습니다.');
-  }, [lastSim, showToast]);
+  }, [showToast]);
 
   const clearPin = useCallback(() => {
     setPinnedSnap(null);
     saveStateToStorage(stateRef.current);
   }, []);
 
-  const runPrecision5000 = useCallback(async () => {
-    if (isRunning5k) return;
-    setIsRunning5k(true);
-    setProgPct(0);
-    const s = stateRef.current;
-    const db = dbRef.current;
-    const stress = stressRef.current;
-    const hasStress = stress.size > 0;
-    try {
-      let finalRes: SimResult;
-      if (hasStress) {
-        const baseRes = await executeMonteCarloAsync(prepareSimModel(s, db, { N: 5000 }), (f) =>
-          setProgPct(Math.round(f * 50)),
-        );
-        const stressedRes = await executeMonteCarloAsync(
-          prepareSimModel(s, db, {
-            N: 5000,
-            crash: stress.has('crash'),
-            inflOverride: stress.has('highInfl') ? 0.045 : null,
-            pause: stress.has('pause'),
-          }),
-          (f) => setProgPct(Math.round(50 + f * 50)),
-        );
-        setLastBaseSim(baseRes);
-        finalRes = stressedRes;
-      } else {
-        setLastBaseSim(null);
-        finalRes = await executeMonteCarloAsync(prepareSimModel(s, db, { N: 5000 }), (f) =>
-          setProgPct(Math.round(f * 100)),
-        );
+  const runPrecision = useCallback(
+    async (explicitN?: number) => {
+      const currentN = lastSimRef.current?.N ?? 0;
+      const targetN = explicitN ?? (currentN >= 5000 ? 10000 : 5000);
+
+      if (simTimerRef.current) {
+        window.clearTimeout(simTimerRef.current);
+        simTimerRef.current = null;
       }
-      setLastSim(finalRes);
-      saveStateToStorage(s);
-      triggerWhatIf(s, db, finalRes, stress);
-      showToast(`5,000회 정밀 시뮬레이션 완료 (${(finalRes.elapsedMs / 1000).toFixed(2)}초)`);
-    } finally {
-      setIsRunning5k(false);
-    }
-  }, [isRunning5k, triggerWhatIf, showToast]);
+      if (refineTimerRef.current) {
+        window.clearTimeout(refineTimerRef.current);
+        refineTimerRef.current = null;
+      }
+
+      const token = ++simTokenRef.current;
+      const isCancelled = () => token !== simTokenRef.current;
+      setIsRefining(false);
+      setIsRunning5k(true);
+      setProgPct(0);
+
+      const s = stateRef.current;
+      const db = dbRef.current;
+      const stress = stressRef.current;
+      const hasStress = stress.size > 0;
+
+      try {
+        let finalRes: SimResult | null = null;
+        if (hasStress) {
+          const baseRes = await executeMonteCarloAsyncCancellable(
+            prepareSimModel(s, db, { N: targetN }),
+            (f) => {
+              if (!isCancelled()) setProgPct(Math.round(f * 50));
+            },
+            isCancelled,
+          );
+          if (!baseRes || isCancelled()) return;
+          const stressedRes = await executeMonteCarloAsyncCancellable(
+            prepareSimModel(s, db, {
+              N: targetN,
+              crash: stress.has('crash'),
+              inflOverride: stress.has('highInfl') ? 0.045 : null,
+              pause: stress.has('pause'),
+            }),
+            (f) => {
+              if (!isCancelled()) setProgPct(Math.round(50 + f * 50));
+            },
+            isCancelled,
+          );
+          if (!stressedRes || isCancelled()) return;
+          setLastBaseSim(baseRes);
+          finalRes = stressedRes;
+        } else {
+          finalRes = await executeMonteCarloAsyncCancellable(
+            prepareSimModel(s, db, { N: targetN }),
+            (f) => {
+              if (!isCancelled()) setProgPct(Math.round(f * 100));
+            },
+            isCancelled,
+          );
+          if (!finalRes || isCancelled()) return;
+          setLastBaseSim(null);
+        }
+
+        if (isCancelled()) return;
+        setLastSim(finalRes);
+        lastSimRef.current = finalRes;
+        saveStateToStorage(s);
+        triggerWhatIf(s, db, finalRes, stress);
+        showToast(
+          `${targetN.toLocaleString()}회 정밀 시뮬레이션 완료 (${formatPrecisionBadge(targetN)}, ${(finalRes.elapsedMs / 1000).toFixed(2)}초)`,
+        );
+      } finally {
+        if (token === simTokenRef.current) {
+          setIsRunning5k(false);
+        }
+      }
+    },
+    [triggerWhatIf, showToast],
+  );
+
+  const runPrecision5000 = useCallback(() => runPrecision(), [runPrecision]);
 
   const toggleDarkMode = useCallback(() => {
     setDarkMode((d) => !d);
@@ -558,13 +693,13 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         const next = sanitizeState(JSON.parse(text));
         setState(next);
         stateRef.current = next;
-        runFastSimWith(next, dbRef.current, stressRef.current);
+        runProgressiveSim(next, dbRef.current, stressRef.current);
         showToast('설정 JSON을 불러왔습니다.');
       } catch (err) {
         showToast(`JSON 오류: ${(err as Error).message}`);
       }
     },
-    [runFastSimWith, showToast],
+    [runProgressiveSim, showToast],
   );
 
   const resetAll = useCallback(() => {
@@ -572,6 +707,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     const emptyStress = new Set<StressKey>();
     setState(next);
     stateRef.current = next;
+    setUserExpectedReturnState(0.08);
     setStressSet(emptyStress);
     stressRef.current = emptyStress;
     setPinnedSnap(null);
@@ -585,9 +721,9 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         // Ignore
       }
     }
-    runFastSimWith(next, dbRef.current, emptyStress);
+    runProgressiveSim(next, dbRef.current, emptyStress);
     showToast('기본 설정으로 초기화되었습니다.');
-  }, [runFastSimWith, showToast]);
+  }, [runProgressiveSim, showToast]);
 
   const downloadMonthlyCsv = useCallback(() => {
     const db = dbRef.current;
@@ -617,25 +753,26 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
         const nextState: SimState = { ...stateRef.current, engine: 'bootstrap' };
         setState(nextState);
         stateRef.current = nextState;
-        runFastSimWith(nextState, db, stressRef.current);
+        runProgressiveSim(nextState, db, stressRef.current);
         showToast(`CSV ${rowCount}개월 로드 완료 (부트스트랩 모드 적용)`);
       } catch (err) {
         showToast(`CSV 오류: ${(err as Error).message}`);
       }
     },
-    [builtinDB, runFastSimWith, showToast],
+    [builtinDB, runProgressiveSim, showToast],
   );
 
   const revertBuiltinDB = useCallback(() => {
     setCustomDB(null);
     dbRef.current = builtinDB;
-    runFastSimWith(stateRef.current, builtinDB, stressRef.current);
+    runProgressiveSim(stateRef.current, builtinDB, stressRef.current);
     showToast('내장 역사적 데이터셋으로 복귀했습니다.');
-  }, [builtinDB, runFastSimWith, showToast]);
+  }, [builtinDB, runProgressiveSim, showToast]);
 
   const value = useMemo<SimulatorContextValue>(
     () => ({
       state,
+      userExpectedReturn,
       builtinDB,
       builtinStats,
       activeDB,
@@ -652,9 +789,12 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       divCompRows,
       sensStatus,
       divCompStatus,
+      isRefining,
+      refinePct,
       isRunning5k,
       progPct,
       toast,
+      setUserExpectedReturn,
       updateState,
       updateAssetParam,
       resetAssetParams,
@@ -672,6 +812,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       clearStress,
       pinCurrentStrategy,
       clearPin,
+      runPrecision,
       runPrecision5000,
       setViewMode,
       setDivViewMode,
@@ -689,6 +830,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       state,
+      userExpectedReturn,
       builtinDB,
       builtinStats,
       activeDB,
@@ -705,9 +847,12 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       divCompRows,
       sensStatus,
       divCompStatus,
+      isRefining,
+      refinePct,
       isRunning5k,
       progPct,
       toast,
+      setUserExpectedReturn,
       updateState,
       updateAssetParam,
       resetAssetParams,
@@ -725,6 +870,7 @@ export function SimulatorProvider({ children }: { children: React.ReactNode }) {
       clearStress,
       pinCurrentStrategy,
       clearPin,
+      runPrecision,
       runPrecision5000,
       toggleDarkMode,
       setShellMode,

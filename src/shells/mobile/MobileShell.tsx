@@ -32,7 +32,12 @@ import { StressTestBar } from '../../components/results/StressTestBar';
 import { WhatIfPanels } from '../../components/results/WhatIfPanels';
 import { YearlyQuantileTable } from '../../components/results/YearlyQuantileTable';
 import { PERSONAS } from '../../data/presets';
-import { formatEngineLabel, useSimulator } from '../../state/SimulatorContext';
+import { STRATEGY_PRESETS, STRATEGY_TIER_META } from '../../data/strategies';
+import {
+  formatEngineLabel,
+  formatPrecisionBadge,
+  useSimulator,
+} from '../../state/SimulatorContext';
 import type {
   EngineMode,
   HelpKey,
@@ -41,6 +46,7 @@ import type {
   MobileTabId,
   PersonaKey,
   StrategyEvalResult,
+  StrategyTier,
 } from '../../types/simulator';
 import { fmtMan } from '../../utils/format';
 import { BottomNavBar } from './BottomNavBar';
@@ -53,6 +59,8 @@ type SheetState =
   | { kind: 'strategy'; item: StrategyEvalResult; engine: EngineMode }
   | { kind: 'menu' }
   | null;
+
+const TIER_KEYS: StrategyTier[] = ['simple', 'classic', 'focused', 'complex'];
 
 export function MobileShell() {
   const {
@@ -68,7 +76,8 @@ export function MobileShell() {
     clearPin,
     applyPersona,
     applyStrategyPreset,
-    runPrecision5000,
+    runPrecision,
+    isRefining,
     isRunning5k,
     progPct,
     copyShareUrl,
@@ -77,11 +86,21 @@ export function MobileShell() {
     resetAll,
   } = useSimulator();
 
-  const [tab, setTab] = useState<MobileTabId>('summary');
+  const [tab, setTab] = useState<MobileTabId>('planner');
   const [subTab, setSubTab] = useState<MobileSubTabId>('alloc');
   const [sheet, setSheet] = useState<SheetState>(null);
 
-  const engineShort = lastSim ? formatEngineLabel(state.engine, lastSim.N, true) : '계산 중';
+  const engineShort = lastSim
+    ? isRefining
+      ? `보정 중 · ${formatEngineLabel(state.engine, lastSim.N, true)}`
+      : `${formatEngineLabel(state.engine, lastSim.N, true)} · ${formatPrecisionBadge(lastSim.N)}`
+    : '계산 중';
+
+  const precisionBtnLabel = isRunning5k
+    ? '계산 중…'
+    : lastSim && lastSim.N >= 5000
+      ? '10,000회 초정밀'
+      : '5,000회 즉시';
 
   const isReal = viewMode === 'real';
   const T = lastSim?.T ?? 0;
@@ -108,8 +127,17 @@ export function MobileShell() {
               <h1 className="truncate text-sm font-bold leading-tight tracking-tight">
                 자산 시뮬레이터
               </h1>
-              <span className="block truncate text-[10px] font-semibold text-blue-600 tabular dark:text-sky-400">
-                {engineShort}
+              <span
+                className={`inline-flex items-center gap-1 truncate text-[10px] font-semibold tabular ${
+                  isRefining
+                    ? 'text-amber-700 dark:text-amber-400'
+                    : 'text-blue-600 dark:text-sky-400'
+                }`}
+              >
+                {isRefining && (
+                  <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-500" />
+                )}
+                <span className="truncate">{engineShort}</span>
               </span>
             </div>
           </div>
@@ -144,11 +172,27 @@ export function MobileShell() {
       </header>
 
       {/* Live Sticky Mini KPI Strip on Edit Tabs */}
-      {showMiniStrip && <MiniKpiStrip onJumpSummary={() => setTab('summary')} />}
+      {showMiniStrip && <MiniKpiStrip onJumpSummary={() => setTab('lab')} />}
 
       {/* Tab Body */}
       <main className="mx-auto max-w-lg space-y-3.5 px-3 py-3 pb-24">
-        {tab === 'summary' && (
+        {tab === 'planner' && (
+          <GoalStrategyFinder
+            compact
+            onAppliedStrategy={() => {
+              setTab('lab');
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onGoToLab={() => {
+              setTab('lab');
+              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+            }}
+            onOpenStrategySheet={(item, engine) => setSheet({ kind: 'strategy', item, engine })}
+            onOpenEngineHelp={() => setSheet({ kind: 'help', key: 'engine' })}
+          />
+        )}
+
+        {tab === 'lab' && (
           <>
             {/* Scrollable Persona Chips */}
             <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
@@ -165,6 +209,28 @@ export function MobileShell() {
                 ),
               )}
             </div>
+
+            {/* 16-Strategy Quick Loader */}
+            <select
+              aria-label="16개 전략 빠른 불러오기"
+              value=""
+              onChange={(e) => {
+                const picked = STRATEGY_PRESETS.find((p) => p.id === e.target.value);
+                if (picked) applyStrategyPreset(picked);
+              }}
+              className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              <option value="">16개 대표 전략 빠른 불러오기…</option>
+              {TIER_KEYS.map((tier) => (
+                <optgroup key={tier} label={STRATEGY_TIER_META[tier].label}>
+                  {STRATEGY_PRESETS.filter((p) => p.tier === tier).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
 
             {/* Compact Strategy Actions */}
             <div className="flex gap-2 text-xs">
@@ -189,18 +255,18 @@ export function MobileShell() {
               <button
                 type="button"
                 disabled={isRunning5k}
-                onClick={() => void runPrecision5000()}
+                onClick={() => void runPrecision()}
                 className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 font-semibold text-white disabled:opacity-60 dark:bg-sky-500 dark:text-slate-950"
               >
                 <Target className="h-3.5 w-3.5" />
-                <span>5,000회 정밀</span>
+                <span>{precisionBtnLabel}</span>
               </button>
             </div>
 
             {isRunning5k && (
               <div className="rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs dark:border-sky-900 dark:bg-sky-950/60">
                 <div className="flex items-center justify-between font-semibold text-blue-700 dark:text-sky-300">
-                  <span>정밀 시뮬레이션 계산 중…</span>
+                  <span>초정밀 시뮬레이션 계산 중…</span>
                   <span className="tabular">{progPct}%</span>
                 </div>
                 <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-blue-200 dark:bg-sky-900">
@@ -285,18 +351,6 @@ export function MobileShell() {
           </>
         )}
 
-        {tab === 'finder' && (
-          <GoalStrategyFinder
-            compact
-            onAppliedStrategy={() => {
-              setTab('summary');
-              window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-            }}
-            onOpenStrategySheet={(item, engine) => setSheet({ kind: 'strategy', item, engine })}
-            onOpenEngineHelp={() => setSheet({ kind: 'help', key: 'engine' })}
-          />
-        )}
-
         {tab === 'portfolio' && (
           <>
             <GoalSavingsForm compact />
@@ -351,7 +405,7 @@ export function MobileShell() {
             onApply={() => {
               applyStrategyPreset(sheet.item.preset, sheet.engine);
               setSheet(null);
-              setTab('summary');
+              setTab('lab');
               window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
             }}
           />
@@ -390,13 +444,17 @@ export function MobileShell() {
               type="button"
               onClick={() => {
                 setSheet(null);
-                void runPrecision5000();
+                void runPrecision();
               }}
               disabled={isRunning5k}
               className="flex min-h-[48px] w-full items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 font-medium disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800"
             >
               <Target className="h-4 w-4 text-blue-600 dark:text-sky-400" />
-              <span>5,000회 정밀 시뮬레이션 실행</span>
+              <span>
+                {lastSim && lastSim.N >= 5000
+                  ? '10,000회 초정밀 검증 실행'
+                  : '5,000회 즉시 정밀 실행'}
+              </span>
             </button>
 
             <button

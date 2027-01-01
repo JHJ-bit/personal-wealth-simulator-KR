@@ -2,9 +2,9 @@ import { BarChart3, CalendarClock, Compass, Database, SlidersHorizontal } from '
 import type { MobileTabId } from '../../types/simulator';
 
 const TABS: Array<{ id: MobileTabId; label: string; icon: typeof BarChart3 }> = [
-  { id: 'summary', label: '요약', icon: BarChart3 },
-  { id: 'finder', label: '전략 탐색', icon: Compass },
-  { id: 'portfolio', label: '목표·포트', icon: SlidersHorizontal },
+  { id: 'planner', label: '목표·진단', icon: Compass },
+  { id: 'lab', label: '시뮬 결과', icon: BarChart3 },
+  { id: 'portfolio', label: '포트폴리오', icon: SlidersHorizontal },
   { id: 'events', label: '이벤트·설정', icon: CalendarClock },
   { id: 'data', label: '데이터', icon: Database },
 ];

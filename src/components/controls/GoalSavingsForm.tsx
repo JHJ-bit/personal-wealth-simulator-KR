@@ -1,6 +1,7 @@
 import { useSimulator } from '../../state/SimulatorContext';
 import { fmtMan } from '../../utils/format';
 import { CommaNumberInput } from '../common/CommaNumberInput';
+import { DecimalNumberInput } from '../common/DecimalNumberInput';
 
 export function GoalSavingsForm({ compact = false }: { compact?: boolean }) {
   const { state, updateState } = useSimulator();
@@ -10,7 +11,7 @@ export function GoalSavingsForm({ compact = false }: { compact?: boolean }) {
     <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3.5 sm:p-4 shadow-sm space-y-3.5 dark:border-slate-800 dark:bg-slate-900">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100">① 나의 목표 &amp; 저축 계획</h2>
-        <span className="text-[11px] text-slate-400">자동 계산</span>
+        <span className="text-[11px] text-slate-400">자동 보정 계산</span>
       </div>
 
       {/* Horizon Slider */}
@@ -18,17 +19,14 @@ export function GoalSavingsForm({ compact = false }: { compact?: boolean }) {
         <div className="flex items-center justify-between text-xs">
           <span className="font-medium text-slate-600 dark:text-slate-300">투자 기간</span>
           <div className="flex items-center gap-1">
-            <input
+            <DecimalNumberInput
               id={compact ? 'm-inYearsNum' : 'inYearsNum'}
-              type="number"
+              ariaLabel="투자 기간 (년)"
+              value={state.years}
               min={3}
               max={50}
-              step={1}
-              value={state.years}
-              onChange={(e) => {
-                const v = Math.max(3, Math.min(50, parseInt(e.target.value, 10) || 20));
-                updateState({ years: v });
-              }}
+              integer
+              onValueChange={(v) => updateState({ years: v })}
               className="w-16 rounded-md border border-slate-300 bg-slate-50 px-1.5 py-1 text-right text-xs font-bold tabular dark:border-slate-700 dark:bg-slate-800"
             />
             <span className="text-xs font-semibold">년</span>
@@ -85,17 +83,14 @@ export function GoalSavingsForm({ compact = false }: { compact?: boolean }) {
         <label className="block space-y-1">
           <span className="font-medium text-slate-600 dark:text-slate-300">연 저축 증가율</span>
           <div className={`flex items-center rounded-lg border border-slate-300 bg-slate-50 px-2.5 ${compact ? 'py-2.5' : 'py-1.5'} focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800`}>
-            <input
+            <DecimalNumberInput
               id={compact ? 'm-inGrow' : 'inGrow'}
-              type="number"
-              step={0.5}
-              min={-5}
-              max={20}
+              ariaLabel="연 저축 증가율 (%)"
               value={+(state.saveGrowth * 100).toFixed(2)}
-              onChange={(e) => {
-                const v = Math.max(-0.05, Math.min(0.25, (parseFloat(e.target.value) || 0) / 100));
-                updateState({ saveGrowth: v });
-              }}
+              min={-5}
+              max={25}
+              decimals={2}
+              onValueChange={(v) => updateState({ saveGrowth: v / 100 })}
               className="w-full bg-transparent text-right font-bold tabular outline-none"
             />
             <span className="ml-1 shrink-0 text-slate-500 dark:text-slate-400">%</span>
